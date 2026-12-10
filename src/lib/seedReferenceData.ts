@@ -1,4 +1,4 @@
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { SCHOOL_IDENTITY } from '../types/raport';
 
@@ -9,44 +9,54 @@ import { SCHOOL_IDENTITY } from '../types/raport';
  * Invoked only via explicit user action.
  */
 export async function seedReferenceYumnaData(teacherUid: string, parentEmailFallback: string): Promise<void> {
-  const path = 'classes/cls_bulan_2025';
+  let currentPath = 'classes/cls_bulan_2025';
   try {
-    const batch = writeBatch(db);
     const cleanParentEmail = parentEmailFallback.trim().toLowerCase();
 
     const classId = 'cls_bulan_2025';
-    batch.set(doc(db, 'classes', classId), {
-      id: classId,
-      name: 'Bulan',
-      schoolName: SCHOOL_IDENTITY.name,
-      academicYear: '2025 – 2026',
-      semester: '2',
-      teacherUid,
-      teacherName: 'Mariani Hustanti, S.E.',
-      teacherNuptk: '-',
-      principalName: SCHOOL_IDENTITY.principalName,
-      principalNuptk: SCHOOL_IDENTITY.principalNuptk,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    currentPath = `classes/${classId}`;
+    const existingClass = await getDoc(doc(db, 'classes', classId));
+    if (!existingClass.exists()) {
+      await setDoc(doc(db, 'classes', classId), {
+        id: classId,
+        name: 'Bulan',
+        schoolName: SCHOOL_IDENTITY.name,
+        academicYear: '2025 – 2026',
+        semester: '2',
+        teacherUid,
+        teacherName: 'Mariani Hustanti, S.E.',
+        teacherNuptk: '-',
+        principalName: SCHOOL_IDENTITY.principalName,
+        principalNuptk: SCHOOL_IDENTITY.principalNuptk,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     const studentId = 'stu_yumna_afra';
-    batch.set(doc(db, 'students', studentId), {
-      id: studentId,
-      classId,
-      className: 'Bulan',
-      teacherUid,
-      fullName: 'Yumna Hadika Afra',
-      nickname: 'Yumna',
-      ageLabel: '4 – 5 tahun',
-      heightCm: 123,
-      weightKg: 30,
-      parentName: 'Orang Tua / Wali Yumna',
-      parentEmail: cleanParentEmail,
-      parentUid: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    currentPath = `students/${studentId}`;
+    const existingStudent = await getDoc(doc(db, 'students', studentId));
+    if (!existingStudent.exists()) {
+      await setDoc(doc(db, 'students', studentId), {
+        id: studentId,
+        classId,
+        className: 'Bulan',
+        teacherUid,
+        fullName: 'Yumna Hadika Afra',
+        nickname: 'Yumna',
+        ageLabel: '4 – 5 tahun',
+        heightCm: 123,
+        weightKg: 30,
+        parentName: 'Orang Tua / Wali Yumna',
+        parentEmail: cleanParentEmail,
+        parentUid: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    currentPath = 'assessments/reports/notifications_batch';
+    const batch = writeBatch(db);
 
     const timeline = [
       {
@@ -194,6 +204,6 @@ export async function seedReferenceYumnaData(teacherUid: string, parentEmailFall
 
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, currentPath);
   }
 }

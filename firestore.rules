@@ -403,7 +403,7 @@ service cloud.firestore {
         && isValidStudent(incoming())
         && incoming().id == studentId
         && incoming().teacherUid == request.auth.uid
-        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && existsAfter(/databases/$(database)/documents/classes/$(incoming().classId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(studentId)
@@ -447,7 +447,7 @@ service cloud.firestore {
         && isValidAssessmentPoint(incoming())
         && incoming().id == assessmentId
         && incoming().teacherUid == request.auth.uid
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && existsAfter(/databases/$(database)/documents/students/$(incoming().studentId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(assessmentId)
@@ -486,7 +486,7 @@ service cloud.firestore {
         && isValidReportCard(incoming())
         && incoming().id == reportId
         && incoming().teacherUid == request.auth.uid
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && existsAfter(/databases/$(database)/documents/students/$(incoming().studentId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(reportId)
@@ -542,7 +542,7 @@ service cloud.firestore {
           (
             incoming().recipientRole == 'teacher'
             && incoming().type == 'parent_reflection'
-            && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+            && existsAfter(/databases/$(database)/documents/students/$(incoming().studentId))
             && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentEmail == request.auth.token.email
           )
         );

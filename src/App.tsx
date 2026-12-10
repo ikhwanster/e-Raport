@@ -95,6 +95,7 @@ export default function App() {
 
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [viewAsParent, setViewAsParent] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
@@ -122,6 +123,7 @@ export default function App() {
 
   const loadWorkspaceData = useCallback(async (currentUser: User) => {
     setLoadingData(true);
+    setWorkspaceError(null);
     try {
       const email = (currentUser.email || '').toLowerCase();
       const adminFlag = Boolean(currentUser.emailVerified && email === BOOTSTRAP_ADMIN_EMAIL);
@@ -171,6 +173,10 @@ export default function App() {
         setAssessments(assList);
         setReports(repList);
       }
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof Error ? error.message : 'Gagal memuat data dari Firestore.'
+      );
     } finally {
       setLoadingData(false);
     }
@@ -260,9 +266,14 @@ export default function App() {
   const handleSeedReference = async () => {
     if (!user) return;
     setSeeding(true);
+    setWorkspaceError(null);
     try {
       await seedReferenceYumnaData(user.uid, user.email || BOOTSTRAP_ADMIN_EMAIL);
       await loadWorkspaceData(user);
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof Error ? error.message : 'Gagal memuat data referensi Yumna.'
+      );
     } finally {
       setSeeding(false);
     }
@@ -704,6 +715,19 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-5 lg:p-8 max-w-[1200px] w-full mx-auto space-y-6">
+          {workspaceError && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-5 py-3.5 flex items-start justify-between gap-4 text-sm text-rose-800">
+              <span>{workspaceError}</span>
+              <button
+                type="button"
+                onClick={() => setWorkspaceError(null)}
+                className="text-xs font-semibold text-rose-700 hover:text-rose-900 whitespace-nowrap shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
           {/* Workspace Toolbar (Mode Switch for Teachers/Admin + Mobile Student Selector) */}
           {(isTeacherAccount || students.length > 1) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
