@@ -32,6 +32,7 @@ import {
   addAssessmentWithNotification,
   claimTeacherInvite,
   createTeacherInvite,
+  ensureAllThreeLevelGroups,
   ensureUserProfile,
   fetchAssessmentsForParent,
   fetchAssessmentsForTeacher,
@@ -42,6 +43,7 @@ import {
   fetchStudentsForTeacher,
   fetchTeacherInvites,
   fetchTeacherProfile,
+  fetchTeachersList,
   markNotificationRead,
   removeAssessmentPoint,
   removeClassGroup,
@@ -50,6 +52,7 @@ import {
   saveReportCard,
   saveStudent,
   submitParentReflection,
+  updateTeacherAssignment,
 } from './lib/firestoreService';
 import { seedReferenceYumnaData } from './lib/seedReferenceData';
 import { exportReportCardPdf } from './lib/raportPdf';
@@ -84,6 +87,7 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
 
   const [teacherProfile, setTeacherProfile] = useState<TeacherProfile | null>(null);
+  const [teachersList, setTeachersList] = useState<TeacherProfile[]>([]);
   const [pendingInvites, setPendingInvites] = useState<TeacherInvite[]>([]);
   const [adminInvites, setAdminInvites] = useState<TeacherInvite[]>([]);
 
@@ -152,16 +156,19 @@ export default function App() {
       }
 
       if (isTeacher) {
-        const [clsList, stuList, assList, repList] = await Promise.all([
-          fetchClasses(currentUser.uid, adminFlag),
-          fetchStudentsForTeacher(currentUser.uid, adminFlag),
-          fetchAssessmentsForTeacher(currentUser.uid, adminFlag),
-          fetchReportsForTeacher(currentUser.uid, adminFlag),
+        const assignedId = tProfile?.assignedClassId || '';
+        const [clsList, stuList, assList, repList, tList] = await Promise.all([
+          fetchClasses(adminFlag),
+          fetchStudentsForTeacher(currentUser.uid, adminFlag, assignedId),
+          fetchAssessmentsForTeacher(currentUser.uid, adminFlag, assignedId),
+          fetchReportsForTeacher(currentUser.uid, adminFlag, assignedId),
+          fetchTeachersList(currentUser.uid, adminFlag, assignedId),
         ]);
         setClasses(clsList);
         setStudents(stuList);
         setAssessments(assList);
         setReports(repList);
+        setTeachersList(tList);
       } else {
         const [stuList, assList, repList] = await Promise.all([
           fetchStudentsForParent(email, currentUser.uid),
@@ -172,6 +179,7 @@ export default function App() {
         setStudents(stuList);
         setAssessments(assList);
         setReports(repList);
+        setTeachersList([]);
       }
     } catch (error) {
       setWorkspaceError(
@@ -512,7 +520,11 @@ export default function App() {
               Pelangi Bangsa
             </p>
             <p className="text-[11px] text-slate-500 truncate">
-              {isTeacherMode ? 'Portal Guru Kelas' : 'Portal Orang Tua'}
+              {isTeacherMode
+                ? teacherProfile?.assignedClassName
+                  ? `Portal Guru · ${teacherProfile.assignedClassName}`
+                  : 'Portal Guru & Admin'
+                : 'Portal Orang Tua'}
             </p>
           </div>
         </div>
@@ -804,7 +816,9 @@ export default function App() {
                   Undangan Akses Guru Kelas Tersedia
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Email Anda terdaftar sebagai Guru Kelas ({pendingInvites[0].name}). Aktifkan akses guru untuk mengelola kelas dan menyusun raport.
+                  Email Anda terdaftar sebagai Guru Kelas ({pendingInvites[0].name}
+                  {pendingInvites[0].assignedClassName ? ` · Kelompok ${pendingInvites[0].assignedClassName}` : ''}
+                  ). Aktifkan akses guru untuk mengelola kelas dan menyusun raport.
                 </p>
               </div>
               <button
@@ -1115,7 +1129,14 @@ export default function App() {
                   assessments={assessments}
                   reports={reports}
                   isAdmin={isAdmin}
+                  assignedClassId={teacherProfile?.assignedClassId}
+                  teachers={teachersList}
                   teacherInvites={adminInvites}
+                  onEnsureThreeGroups={async () => {
+                    if (!user) return;
+                    await ensureAllThreeLevelGroups(user.uid, isAdmin);
+                    await loadWorkspaceData(user);
+                  }}
                   onSaveClass={async (data, existingId) => {
                     if (!user) return;
                     await saveClassGroup(user.uid, data, existingId);
@@ -1155,6 +1176,11 @@ export default function App() {
                     const code = await createTeacherInvite(user.uid, input);
                     await loadWorkspaceData(user);
                     return code;
+                  }}
+                  onReassignTeacher={async (teacherUid, nextClassId, nextClassName) => {
+                    if (!user) return;
+                    await updateTeacherAssignment(teacherUid, nextClassId, nextClassName);
+                    await loadWorkspaceData(user);
                   }}
                 />
               )}

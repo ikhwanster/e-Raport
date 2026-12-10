@@ -68,6 +68,16 @@
           "minLength": 0,
           "maxLength": 40
         },
+        "assignedClassId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "assignedClassName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -77,11 +87,11 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "name", "nuptk", "roleTitle", "inviteCode", "createdAt", "updatedAt"]
+      "required": ["uid", "name", "nuptk", "roleTitle", "inviteCode", "assignedClassId", "assignedClassName", "createdAt", "updatedAt"]
     },
     "TeacherInvite": {
       "title": "TeacherInvite",
-      "description": "Undangan guru yang dibuat oleh admin untuk mengaktifkan akun guru.",
+      "description": "Undangan guru yang dibuat oleh admin untuk mengaktifkan akun guru dan menempatkannya pada kelompok level tertentu.",
       "type": "object",
       "properties": {
         "code": {
@@ -106,6 +116,17 @@
           "minLength": 0,
           "maxLength": 40
         },
+        "assignedClassId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedClassName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
         "used": {
           "type": "boolean"
         },
@@ -120,11 +141,11 @@
           "format": "date-time"
         }
       },
-      "required": ["code", "email", "name", "nuptk", "used", "createdByUid", "createdAt"]
+      "required": ["code", "email", "name", "nuptk", "assignedClassId", "assignedClassName", "used", "createdByUid", "createdAt"]
     },
     "ClassGroup": {
       "title": "ClassGroup",
-      "description": "Kelompok belajar atau kelas di BKB PAUD Pelangi Bangsa.",
+      "description": "Kelompok belajar berjenjang (Bintang, Bulan, Matahari) dengan maksimal 3 guru di BKB PAUD Pelangi Bangsa.",
       "type": "object",
       "properties": {
         "id": {
@@ -137,6 +158,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "levelOrder": {
+          "type": "number"
         },
         "schoolName": {
           "type": "string",
@@ -168,6 +192,15 @@
           "minLength": 0,
           "maxLength": 40
         },
+        "teacherNames": {
+          "type": "array"
+        },
+        "teacherEmails": {
+          "type": "array"
+        },
+        "teacherUids": {
+          "type": "array"
+        },
         "principalName": {
           "type": "string",
           "minLength": 1,
@@ -190,12 +223,16 @@
       "required": [
         "id",
         "name",
+        "levelOrder",
         "schoolName",
         "academicYear",
         "semester",
         "teacherUid",
         "teacherName",
         "teacherNuptk",
+        "teacherNames",
+        "teacherEmails",
+        "teacherUids",
         "principalName",
         "principalNuptk",
         "createdAt",

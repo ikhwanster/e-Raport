@@ -123,12 +123,43 @@ export interface UserProfile {
   updatedAt?: Timestamp;
 }
 
+export const CLASS_LEVELS = [
+  {
+    id: 'cls_bintang_2025',
+    name: 'Bintang',
+    levelOrder: 1,
+    levelLabel: 'Level 1 (Awal)',
+    defaultAgeLabel: '3 – 4 tahun',
+    description: 'Kelompok tingkat awal untuk stimulasi kemandirian dasar, doa harian, dan motorik.',
+  },
+  {
+    id: 'cls_bulan_2025',
+    name: 'Bulan',
+    levelOrder: 2,
+    levelLabel: 'Level 2 (Menengah)',
+    defaultAgeLabel: '4 – 5 tahun',
+    description: 'Kelompok tingkat menengah untuk penguatan jati diri, pramembaca, dan eksplorasi sains.',
+  },
+  {
+    id: 'cls_matahari_2025',
+    name: 'Matahari',
+    levelOrder: 3,
+    levelLabel: 'Level 3 (Lanjutan)',
+    defaultAgeLabel: '5 – 6 tahun',
+    description: 'Kelompok tingkat tertinggi persiapan jenjang sekolah dasar dan literasi lanjut.',
+  },
+] as const;
+
+export const MAX_TEACHERS_PER_GROUP = 3;
+
 export interface TeacherProfile {
   uid: string;
   name: string;
   nuptk: string;
   roleTitle: string;
   inviteCode: string;
+  assignedClassId: string;
+  assignedClassName: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -138,6 +169,8 @@ export interface TeacherInvite {
   email: string;
   name: string;
   nuptk: string;
+  assignedClassId: string;
+  assignedClassName: string;
   used: boolean;
   createdByUid: string;
   createdAt?: Timestamp;
@@ -146,12 +179,16 @@ export interface TeacherInvite {
 export interface ClassGroup {
   id: string;
   name: string;
+  levelOrder?: number;
   schoolName: string;
   academicYear: string;
   semester: '1' | '2';
   teacherUid: string;
   teacherName: string;
   teacherNuptk: string;
+  teacherNames?: string[];
+  teacherEmails?: string[];
+  teacherUids?: string[];
   principalName: string;
   principalNuptk: string;
   createdAt?: Timestamp;

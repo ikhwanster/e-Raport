@@ -1,38 +1,24 @@
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { ensureAllThreeLevelGroups } from './firestoreService';
 import { SCHOOL_IDENTITY } from '../types/raport';
 
 /**
- * Populates Firestore with the official BKB PAUD Pelangi Bangsa reference data
- * from the Semester 2 report card of Yumna Hadika Afra (Kelompok Bulan),
- * along with multi-period longitudinal assessments so progress charts render immediately.
+ * Populates Firestore with all 3 leveled groups (Bintang, Bulan, Matahari)
+ * and the official BKB PAUD Pelangi Bangsa reference data from the Semester 2
+ * report card of Yumna Hadika Afra (Kelompok Bulan), along with multi-period
+ * longitudinal assessments so progress charts render immediately.
  * Invoked only via explicit user action.
  */
 export async function seedReferenceYumnaData(teacherUid: string, parentEmailFallback: string): Promise<void> {
-  let currentPath = 'classes/cls_bulan_2025';
+  let currentPath = 'classes';
   try {
     const cleanParentEmail = parentEmailFallback.trim().toLowerCase();
 
-    const classId = 'cls_bulan_2025';
-    currentPath = `classes/${classId}`;
-    const existingClass = await getDoc(doc(db, 'classes', classId));
-    if (!existingClass.exists()) {
-      await setDoc(doc(db, 'classes', classId), {
-        id: classId,
-        name: 'Bulan',
-        schoolName: SCHOOL_IDENTITY.name,
-        academicYear: '2025 – 2026',
-        semester: '2',
-        teacherUid,
-        teacherName: 'Mariani Hustanti, S.E.',
-        teacherNuptk: '-',
-        principalName: SCHOOL_IDENTITY.principalName,
-        principalNuptk: SCHOOL_IDENTITY.principalNuptk,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    // Ensure all 3 leveled groups (Bintang, Bulan, Matahari) exist with 3-teacher rosters
+    await ensureAllThreeLevelGroups(teacherUid);
 
+    const classId = 'cls_bulan_2025';
     const studentId = 'stu_yumna_afra';
     currentPath = `students/${studentId}`;
     const existingStudent = await getDoc(doc(db, 'students', studentId));

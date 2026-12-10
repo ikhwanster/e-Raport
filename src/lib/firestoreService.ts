@@ -5,7 +5,6 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -15,10 +14,13 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  CLASS_LEVELS,
   clampNumber,
   makeSafeId,
+  MAX_TEACHERS_PER_GROUP,
   sanitizeString,
   SCHEMA_LIMITS,
+  SCHOOL_IDENTITY,
   scoreToLevel,
   type AssessmentPoint,
   type ClassGroup,
@@ -29,6 +31,23 @@ import {
   type TeacherProfile,
   type UserProfile,
 } from '../types/raport';
+
+export function resolveClassLevelOrder(name: string, explicitOrder?: number): number {
+  if (typeof explicitOrder === 'number' && !Number.isNaN(explicitOrder) && explicitOrder >= 1 && explicitOrder <= 10) {
+    return explicitOrder;
+  }
+  const lower = name.trim().toLowerCase();
+  const preset = CLASS_LEVELS.find((l) => l.name.toLowerCase() === lower);
+  return preset ? preset.levelOrder : 99;
+}
+
+export function sortClassesByLevel(list: ClassGroup[]): ClassGroup[] {
+  return [...list].sort((a, b) => {
+    const orderDiff = resolveClassLevelOrder(a.name, a.levelOrder) - resolveClassLevelOrder(b.name, b.levelOrder);
+    if (orderDiff !== 0) return orderDiff;
+    return a.name.localeCompare(b.name);
+  });
+}
 
 export async function ensureUserProfile(
   uid: string,
@@ -75,14 +94,14 @@ export async function fetchTeacherProfile(uid: string): Promise<TeacherProfile |
   }
 }
 
-export async function fetchClasses(uid: string, isAdminUser: boolean): Promise<ClassGroup[]> {
+export async function fetchClasses(isAdminUser = false): Promise<ClassGroup[]> {
   const path = 'classes';
   try {
     const q = isAdminUser
-      ? query(collection(db, path), orderBy('name', 'asc'), limit(50))
-      : query(collection(db, path), where('teacherUid', '==', uid), limit(50));
+      ? query(collection(db, path), limit(50))
+      : query(collection(db, path), where('schoolName', '==', SCHOOL_IDENTITY.name), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as ClassGroup).sort((a, b) => a.name.localeCompare(b.name));
+    return sortClassesByLevel(snap.docs.map((d) => d.data() as ClassGroup));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -97,14 +116,42 @@ export async function saveClassGroup(
   const path = `classes/${id}`;
   try {
     const ref = doc(db, 'classes', id);
+    const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok Belajar';
+    const levelOrder = clampNumber(
+      resolveClassLevelOrder(cleanName, input.levelOrder),
+      1,
+      10
+    );
+    const rawNames = (input.teacherNames || [])
+      .map((n) => sanitizeString(n, SCHEMA_LIMITS.DISPLAY_NAME_MAX))
+      .filter(Boolean)
+      .slice(0, MAX_TEACHERS_PER_GROUP);
+    const primaryTeacherName =
+      rawNames[0] ||
+      sanitizeString(input.teacherName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) ||
+      'Guru Kelas';
+    const cleanTeacherNames = rawNames.length > 0 ? rawNames : [primaryTeacherName];
+    const cleanTeacherEmails = (input.teacherEmails || [])
+      .map((e) => sanitizeString(e.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX))
+      .filter(Boolean)
+      .slice(0, MAX_TEACHERS_PER_GROUP);
+    const cleanTeacherUids = (input.teacherUids || [])
+      .map((u) => sanitizeString(u, SCHEMA_LIMITS.ID_MAX))
+      .filter(Boolean)
+      .slice(0, MAX_TEACHERS_PER_GROUP);
+
     const cleanData = {
-      name: sanitizeString(input.name, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok Belajar',
-      schoolName: sanitizeString(input.schoolName, SCHEMA_LIMITS.SCHOOL_NAME_MAX) || 'BKB PAUD Pelangi Bangsa',
+      name: cleanName,
+      levelOrder,
+      schoolName: sanitizeString(input.schoolName, SCHEMA_LIMITS.SCHOOL_NAME_MAX) || SCHOOL_IDENTITY.name,
       academicYear: sanitizeString(input.academicYear, SCHEMA_LIMITS.ACADEMIC_YEAR_MAX) || '2025 – 2026',
       semester: input.semester === '1' ? ('1' as const) : ('2' as const),
-      teacherName: sanitizeString(input.teacherName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Guru Kelas',
+      teacherName: primaryTeacherName,
       teacherNuptk: sanitizeString(input.teacherNuptk, SCHEMA_LIMITS.NUPTK_MAX),
-      principalName: sanitizeString(input.principalName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Kepala Sekolah',
+      teacherNames: cleanTeacherNames,
+      teacherEmails: cleanTeacherEmails,
+      teacherUids: cleanTeacherUids,
+      principalName: sanitizeString(input.principalName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || SCHOOL_IDENTITY.principalName,
       principalNuptk: sanitizeString(input.principalNuptk, SCHEMA_LIMITS.NUPTK_MAX),
     };
     if (existingId) {
@@ -127,6 +174,75 @@ export async function saveClassGroup(
   }
 }
 
+export async function ensureAllThreeLevelGroups(uid: string, isAdminUser = false): Promise<void> {
+  const path = 'classes';
+  try {
+    const existingList = await fetchClasses(isAdminUser);
+    const defaultTeachersByLevel: Record<string, string[]> = {
+      Bintang: ['Guru 1 Kelompok Bintang', 'Guru 2 Kelompok Bintang', 'Guru 3 Kelompok Bintang'],
+      Bulan: ['Mariani Hustanti, S.E.', 'Guru 2 Kelompok Bulan', 'Guru 3 Kelompok Bulan'],
+      Matahari: ['Guru 1 Kelompok Matahari', 'Guru 2 Kelompok Matahari', 'Guru 3 Kelompok Matahari'],
+    };
+
+    for (const preset of CLASS_LEVELS) {
+      const existing = existingList.find(
+        (c) => c.id === preset.id || c.name.trim().toLowerCase() === preset.name.toLowerCase()
+      );
+      if (!existing) {
+        const names = defaultTeachersByLevel[preset.name] || [`Guru 1 Kelompok ${preset.name}`];
+        await setDoc(doc(db, 'classes', preset.id), {
+          id: preset.id,
+          name: preset.name,
+          levelOrder: preset.levelOrder,
+          schoolName: SCHOOL_IDENTITY.name,
+          academicYear: '2025 – 2026',
+          semester: '2',
+          teacherUid: uid,
+          teacherName: names[0],
+          teacherNuptk: '-',
+          teacherNames: names,
+          teacherEmails: [],
+          teacherUids: [],
+          principalName: SCHOOL_IDENTITY.principalName,
+          principalNuptk: SCHOOL_IDENTITY.principalNuptk,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (
+        typeof existing.levelOrder !== 'number' ||
+        !Array.isArray(existing.teacherNames) ||
+        !Array.isArray(existing.teacherEmails) ||
+        !Array.isArray(existing.teacherUids)
+      ) {
+        await updateDoc(doc(db, 'classes', existing.id), {
+          name: existing.name,
+          levelOrder: preset.levelOrder,
+          schoolName: existing.schoolName || SCHOOL_IDENTITY.name,
+          academicYear: existing.academicYear || '2025 – 2026',
+          semester: existing.semester === '1' ? '1' : '2',
+          teacherName: existing.teacherName || 'Mariani Hustanti, S.E.',
+          teacherNuptk: existing.teacherNuptk ?? '-',
+          teacherNames:
+            Array.isArray(existing.teacherNames) && existing.teacherNames.length > 0
+              ? existing.teacherNames.slice(0, MAX_TEACHERS_PER_GROUP)
+              : [existing.teacherName || 'Mariani Hustanti, S.E.'],
+          teacherEmails: Array.isArray(existing.teacherEmails)
+            ? existing.teacherEmails.slice(0, MAX_TEACHERS_PER_GROUP)
+            : [],
+          teacherUids: Array.isArray(existing.teacherUids)
+            ? existing.teacherUids.slice(0, MAX_TEACHERS_PER_GROUP)
+            : [],
+          principalName: existing.principalName || SCHOOL_IDENTITY.principalName,
+          principalNuptk: existing.principalNuptk || SCHOOL_IDENTITY.principalNuptk,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function removeClassGroup(classId: string): Promise<void> {
   const path = `classes/${classId}`;
   try {
@@ -136,12 +252,18 @@ export async function removeClassGroup(classId: string): Promise<void> {
   }
 }
 
-export async function fetchStudentsForTeacher(uid: string, isAdminUser: boolean): Promise<Student[]> {
+export async function fetchStudentsForTeacher(
+  uid: string,
+  isAdminUser: boolean,
+  assignedClassId?: string
+): Promise<Student[]> {
   const path = 'students';
   try {
     const q = isAdminUser
-      ? query(collection(db, path), limit(100))
-      : query(collection(db, path), where('teacherUid', '==', uid), limit(100));
+      ? query(collection(db, path), limit(150))
+      : assignedClassId
+        ? query(collection(db, path), where('classId', '==', assignedClassId), limit(100))
+        : query(collection(db, path), where('teacherUid', '==', uid), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as Student).sort((a, b) => a.fullName.localeCompare(b.fullName));
   } catch (error) {
@@ -156,7 +278,6 @@ export async function fetchStudentsForParent(email: string, uid: string): Promis
     const byEmailQ = query(collection(db, path), where('parentEmail', '==', cleanEmail), limit(20));
     const snap = await getDocs(byEmailQ);
     const results = snap.docs.map((d) => d.data() as Student);
-    // Silently bind parentUid on first login if still empty
     for (const stu of results) {
       if (!stu.parentUid) {
         try {
@@ -227,12 +348,18 @@ export async function removeStudent(studentId: string): Promise<void> {
   }
 }
 
-export async function fetchAssessmentsForTeacher(uid: string, isAdminUser: boolean): Promise<AssessmentPoint[]> {
+export async function fetchAssessmentsForTeacher(
+  uid: string,
+  isAdminUser: boolean,
+  assignedClassId?: string
+): Promise<AssessmentPoint[]> {
   const path = 'assessments';
   try {
     const q = isAdminUser
-      ? query(collection(db, path), limit(250))
-      : query(collection(db, path), where('teacherUid', '==', uid), limit(250));
+      ? query(collection(db, path), limit(300))
+      : assignedClassId
+        ? query(collection(db, path), where('classId', '==', assignedClassId), limit(250))
+        : query(collection(db, path), where('teacherUid', '==', uid), limit(250));
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => d.data() as AssessmentPoint)
@@ -345,12 +472,18 @@ export async function removeAssessmentPoint(assessmentId: string): Promise<void>
   }
 }
 
-export async function fetchReportsForTeacher(uid: string, isAdminUser: boolean): Promise<ReportCard[]> {
+export async function fetchReportsForTeacher(
+  uid: string,
+  isAdminUser: boolean,
+  assignedClassId?: string
+): Promise<ReportCard[]> {
   const path = 'reports';
   try {
     const q = isAdminUser
-      ? query(collection(db, path), limit(150))
-      : query(collection(db, path), where('teacherUid', '==', uid), limit(150));
+      ? query(collection(db, path), limit(200))
+      : assignedClassId
+        ? query(collection(db, path), where('classId', '==', assignedClassId), limit(150))
+        : query(collection(db, path), where('teacherUid', '==', uid), limit(150));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as ReportCard);
   } catch (error) {
@@ -388,7 +521,7 @@ export async function saveReportCard(
     const cleanData = {
       parentEmail: student.parentEmail,
       parentUid: student.parentUid,
-      schoolName: sanitizeString(input.schoolName, SCHEMA_LIMITS.SCHOOL_NAME_MAX) || 'BKB PAUD Pelangi Bangsa',
+      schoolName: sanitizeString(input.schoolName, SCHEMA_LIMITS.SCHOOL_NAME_MAX) || SCHOOL_IDENTITY.name,
       className: sanitizeString(input.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || student.className,
       studentName: sanitizeString(input.studentName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || student.fullName,
       ageLabel: sanitizeString(input.ageLabel, SCHEMA_LIMITS.AGE_LABEL_MAX) || student.ageLabel,
@@ -399,9 +532,9 @@ export async function saveReportCard(
       weightKg: clampNumber(Number(input.weightKg), SCHEMA_LIMITS.WEIGHT_MIN, SCHEMA_LIMITS.WEIGHT_MAX),
       teacherName: sanitizeString(input.teacherName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Guru Kelas',
       teacherNuptk: sanitizeString(input.teacherNuptk, SCHEMA_LIMITS.NUPTK_MAX),
-      principalName: sanitizeString(input.principalName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Kepala Sekolah',
+      principalName: sanitizeString(input.principalName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || SCHOOL_IDENTITY.principalName,
       principalNuptk: sanitizeString(input.principalNuptk, SCHEMA_LIMITS.NUPTK_MAX),
-      reportCity: sanitizeString(input.reportCity, 60) || 'Jakarta',
+      reportCity: sanitizeString(input.reportCity, 60) || SCHOOL_IDENTITY.city,
       reportDate: sanitizeString(input.reportDate, 60) || '26 Juni 2026',
       agamaNarrative: sanitizeString(input.agamaNarrative, SCHEMA_LIMITS.NARRATIVE_MAX),
       agamaSummary: sanitizeString(input.agamaSummary, SCHEMA_LIMITS.SUMMARY_MAX),
@@ -524,13 +657,41 @@ export async function markNotificationRead(notificationId: string): Promise<void
   }
 }
 
-export async function fetchTeachersList(): Promise<TeacherProfile[]> {
+export async function fetchTeachersList(
+  uid?: string,
+  isAdminUser = false,
+  assignedClassId?: string
+): Promise<TeacherProfile[]> {
   const path = 'teachers';
   try {
-    const snap = await getDocs(query(collection(db, path), limit(50)));
+    const q = isAdminUser
+      ? query(collection(db, path), limit(50))
+      : assignedClassId
+        ? query(collection(db, path), where('assignedClassId', '==', assignedClassId), limit(10))
+        : uid
+          ? query(collection(db, path), where('uid', '==', uid), limit(5))
+          : query(collection(db, path), limit(50));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as TeacherProfile);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateTeacherAssignment(
+  teacherUid: string,
+  assignedClassId: string,
+  assignedClassName: string
+): Promise<void> {
+  const path = `teachers/${teacherUid}`;
+  try {
+    await updateDoc(doc(db, 'teachers', teacherUid), {
+      assignedClassId: sanitizeString(assignedClassId, SCHEMA_LIMITS.ID_MAX),
+      assignedClassName: sanitizeString(assignedClassName, SCHEMA_LIMITS.CLASS_NAME_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -549,22 +710,52 @@ export async function fetchTeacherInvites(email?: string): Promise<TeacherInvite
 
 export async function createTeacherInvite(
   adminUid: string,
-  input: { email: string; name: string; nuptk: string }
+  input: {
+    email: string;
+    name: string;
+    nuptk: string;
+    assignedClassId: string;
+    assignedClassName: string;
+  }
 ): Promise<string> {
   const code = `GURU_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const path = `teacherInvites/${code}`;
   try {
+    const [existingTeachers, allInvites] = await Promise.all([
+      fetchTeachersList(adminUid, true),
+      fetchTeacherInvites(),
+    ]);
+    const activeTeachersInGroup = existingTeachers.filter(
+      (t) => t.assignedClassId === input.assignedClassId
+    ).length;
+    const pendingInvitesInGroup = allInvites.filter(
+      (inv) => !inv.used && inv.assignedClassId === input.assignedClassId
+    ).length;
+
+    if (activeTeachersInGroup + pendingInvitesInGroup >= MAX_TEACHERS_PER_GROUP) {
+      throw new Error(
+        `Kelompok ${input.assignedClassName} sudah memiliki ${MAX_TEACHERS_PER_GROUP} guru/undangan aktif (batas maksimal 3 guru per kelompok).`
+      );
+    }
+
+    const cleanEmail = sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+    const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
     await setDoc(doc(db, 'teacherInvites', code), {
       code,
-      email: sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
-      name: sanitizeString(input.name, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+      email: cleanEmail,
+      name: cleanName,
       nuptk: sanitizeString(input.nuptk, SCHEMA_LIMITS.NUPTK_MAX),
+      assignedClassId: sanitizeString(input.assignedClassId, SCHEMA_LIMITS.ID_MAX),
+      assignedClassName: sanitizeString(input.assignedClassName, SCHEMA_LIMITS.CLASS_NAME_MAX),
       used: false,
       createdByUid: adminUid,
       createdAt: serverTimestamp(),
     });
     return code;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('batas maksimal 3 guru')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -585,6 +776,8 @@ export async function claimTeacherInvite(
       nuptk: sanitizeString(invite.nuptk, SCHEMA_LIMITS.NUPTK_MAX),
       roleTitle: 'Guru Kelas',
       inviteCode: invite.code,
+      assignedClassId: sanitizeString(invite.assignedClassId || '', SCHEMA_LIMITS.ID_MAX),
+      assignedClassName: sanitizeString(invite.assignedClassName || '', SCHEMA_LIMITS.CLASS_NAME_MAX),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
