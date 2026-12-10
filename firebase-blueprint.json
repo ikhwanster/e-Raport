@@ -747,6 +747,227 @@
         "createdByUid",
         "createdAt"
       ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Rekapitulasi kehadiran dan absensi bulanan siswa per kelompok belajar.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "effectiveDays": {
+          "type": "number"
+        },
+        "hadirDays": {
+          "type": "number"
+        },
+        "sickDays": {
+          "type": "number"
+        },
+        "permitDays": {
+          "type": "number"
+        },
+        "absentDays": {
+          "type": "number"
+        },
+        "dailyLog": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "studentName",
+        "classId",
+        "className",
+        "teacherUid",
+        "parentEmail",
+        "parentUid",
+        "monthKey",
+        "effectiveDays",
+        "hadirDays",
+        "sickDays",
+        "permitDays",
+        "absentDays",
+        "dailyLog",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLearningNote": {
+      "title": "DailyLearningNote",
+      "description": "Catatan harian guru per tanggal saat proses belajar siswa berdasarkan kategori nilai sebagai acuan penyusunan raport.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "parentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "observedDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["agama", "jati_diri", "literasi_stem"]
+        },
+        "level": {
+          "type": "string",
+          "enum": ["BB", "MB", "BSH", "BSB"]
+        },
+        "activityTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "observation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "studentName",
+        "classId",
+        "className",
+        "teacherUid",
+        "teacherName",
+        "parentEmail",
+        "parentUid",
+        "observedDate",
+        "semester",
+        "category",
+        "level",
+        "activityTitle",
+        "observation",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -781,6 +1002,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
       "description": "Notifikasi pembaruan nilai, penerbitan raport, dan refleksi orang tua."
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Rekapitulasi kehadiran dan absensi bulanan seluruh siswa di kelas."
+    },
+    "/dailyNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/DailyLearningNote" },
+      "description": "Catatan harian proses belajar siswa per tanggal berdasarkan kategori nilai sebagai acuan pengisian raport."
     }
   }
 }

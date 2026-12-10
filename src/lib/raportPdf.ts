@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import {
+  formatMonthLabel,
   LEVEL_META,
   SCHOOL_IDENTITY,
   scoreToLevel,
@@ -378,4 +379,172 @@ export async function exportClassSummaryPdf(
 
   drawSchoolFooter(doc);
   doc.save(`Rekap_Kelas_${classGroup.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`);
+}
+
+export async function exportMonthlyAttendancePdf(
+  classLabel: string,
+  monthKey: string,
+  rows: Array<{
+    student: Student;
+    effectiveDays: number;
+    hadirDays: number;
+    sickDays: number;
+    permitDays: number;
+    absentDays: number;
+    ratePercent: number;
+    note: string;
+  }>,
+  teacherName?: string
+): Promise<void> {
+  const logoDataUrl = await getSchoolLogoDataUrl();
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let y = drawSchoolHeader(doc, logoDataUrl);
+  const monthLabel = formatMonthLabel(monthKey);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Rekapitulasi Kehadiran & Absensi Bulanan — ${classLabel}`, 15, y + 4);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Bulan: ${monthLabel}${teacherName ? ` · Guru Kelas: ${teacherName}` : ''} · Total Siswa: ${rows.length}`,
+    15,
+    y + 10
+  );
+  y += 16;
+
+  const cols = [
+    { label: 'No', w: 10 },
+    { label: 'Nama Siswa', w: 52 },
+    { label: 'Efektif', w: 14 },
+    { label: 'Hadir', w: 14 },
+    { label: 'Sakit', w: 14 },
+    { label: 'Izin', w: 14 },
+    { label: 'Alpa', w: 14 },
+    { label: 'Kehadiran', w: 22 },
+    { label: 'Evaluasi / Catatan', w: 26 },
+  ];
+
+  const drawTableHeader = (startY: number) => {
+    let hx = 15;
+    for (const col of cols) {
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(148, 163, 184);
+      doc.rect(hx, startY, col.w, 8, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(col.label, hx + 1.5, startY + 5.2);
+      hx += col.w;
+    }
+    return startY + 8;
+  };
+
+  y = drawTableHeader(y);
+
+  let sumHadir = 0;
+  let sumSakit = 0;
+  let sumIzin = 0;
+  let sumAlpa = 0;
+  let sumRate = 0;
+
+  rows.forEach((row, idx) => {
+    if (y > 250) {
+      drawSchoolFooter(doc);
+      doc.addPage();
+      y = drawSchoolHeader(doc, logoDataUrl) + 2;
+      y = drawTableHeader(y);
+    }
+
+    sumHadir += row.hadirDays;
+    sumSakit += row.sickDays;
+    sumIzin += row.permitDays;
+    sumAlpa += row.absentDays;
+    sumRate += row.ratePercent;
+
+    const evalLabel =
+      row.ratePercent >= 90
+        ? 'Sangat Baik'
+        : row.ratePercent >= 75
+          ? 'Baik'
+          : row.effectiveDays > 0
+            ? 'Perlu Perhatian'
+            : '-';
+
+    const vals = [
+      String(idx + 1),
+      row.student.fullName,
+      String(row.effectiveDays),
+      String(row.hadirDays),
+      String(row.sickDays),
+      String(row.permitDays),
+      String(row.absentDays),
+      `${row.ratePercent.toFixed(0)}%`,
+      row.note.trim() || evalLabel,
+    ];
+
+    let cx = 15;
+    vals.forEach((val, cIdx) => {
+      doc.setDrawColor(203, 213, 225);
+      doc.rect(cx, y, cols[cIdx].w, 8, 'S');
+      doc.setFont('helvetica', cIdx === 1 ? 'bold' : 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      const clipped = doc.splitTextToSize(val, cols[cIdx].w - 2.5)[0] || '';
+      doc.text(clipped, cx + 1.5, y + 5.2);
+      cx += cols[cIdx].w;
+    });
+    y += 8;
+  });
+
+  if (rows.length > 0) {
+    const avgRate = sumRate / rows.length;
+    const totals = [
+      '',
+      `Total / Rata-rata (${rows.length} siswa)`,
+      '-',
+      String(sumHadir),
+      String(sumSakit),
+      String(sumIzin),
+      String(sumAlpa),
+      `${avgRate.toFixed(1)}%`,
+      avgRate >= 85 ? 'Kondusif' : 'Perlu Pantauan',
+    ];
+    let tx = 15;
+    totals.forEach((val, cIdx) => {
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(148, 163, 184);
+      doc.rect(tx, y, cols[cIdx].w, 8, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      const clipped = doc.splitTextToSize(val, cols[cIdx].w - 2.5)[0] || '';
+      doc.text(clipped, tx + 1.5, y + 5.2);
+      tx += cols[cIdx].w;
+    });
+    y += 16;
+  }
+
+  if (y > 240) {
+    drawSchoolFooter(doc);
+    doc.addPage();
+    y = drawSchoolHeader(doc, logoDataUrl) + 6;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Mengetahui,', 48, y, { align: 'center' });
+  doc.text(`Kepala ${SCHOOL_IDENTITY.name}`, 48, y + 5, { align: 'center' });
+  doc.text(`${SCHOOL_IDENTITY.city}, ${monthLabel}`, 158, y, { align: 'center' });
+  doc.text('Guru Kelas / Pengampu', 158, y + 5, { align: 'center' });
+
+  doc.text(SCHOOL_IDENTITY.principalName, 48, y + 26, { align: 'center' });
+  doc.text(teacherName || 'Guru Kelas', 158, y + 26, { align: 'center' });
+
+  drawSchoolFooter(doc);
+  const safeSlug = classLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Absensi_${safeSlug}_${monthKey}.pdf`);
 }

@@ -11,6 +11,7 @@ import {
   KeyRound,
   Check,
   Layers,
+  NotebookPen,
 } from 'lucide-react';
 import {
   CLASS_LEVELS,
@@ -48,6 +49,7 @@ interface ClassManagementViewProps {
   ) => Promise<void>;
   onDeleteStudent: (studentId: string) => Promise<void>;
   onOpenAddAssessment: (student: Student) => void;
+  onOpenStudentNotes?: (student: Student) => void;
   onSelectStudentProgress: (student: Student) => void;
   onOpenStudentReport: (student: Student) => void;
   onCreateTeacherInvite: (input: {
@@ -95,6 +97,7 @@ export function ClassManagementView({
   onSaveStudent,
   onDeleteStudent,
   onOpenAddAssessment,
+  onOpenStudentNotes,
   onSelectStudentProgress,
   onOpenStudentReport,
   onCreateTeacherInvite,
@@ -869,6 +872,16 @@ export function ClassManagementView({
                           >
                             + Nilai
                           </button>
+                          {onOpenStudentNotes && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStudentNotes(stu)}
+                              title="Catatan Harian Belajar"
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors"
+                            >
+                              <NotebookPen className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onSelectStudentProgress(stu)}

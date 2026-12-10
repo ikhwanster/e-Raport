@@ -15,12 +15,14 @@ import {
 import {
   Bell,
   BookOpen,
+  CalendarCheck,
   Download,
   FileText,
   GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
+  NotebookPen,
   Plus,
   Sparkles,
   TrendingUp,
@@ -36,7 +38,11 @@ import {
   ensureUserProfile,
   fetchAssessmentsForParent,
   fetchAssessmentsForTeacher,
+  fetchAttendanceForParent,
+  fetchAttendanceForTeacher,
   fetchClasses,
+  fetchDailyNotesForParent,
+  fetchDailyNotesForTeacher,
   fetchPublishedReportsForParent,
   fetchReportsForTeacher,
   fetchStudentsForParent,
@@ -47,8 +53,12 @@ import {
   markNotificationRead,
   removeAssessmentPoint,
   removeClassGroup,
+  removeDailyLearningNote,
   removeStudent,
   saveClassGroup,
+  saveDailyClassAttendance,
+  saveDailyLearningNote,
+  saveMonthlyAttendanceSummary,
   saveReportCard,
   saveStudent,
   submitParentReflection,
@@ -61,7 +71,9 @@ import {
   SCHOOL_IDENTITY,
   scoreToLevel,
   type AssessmentPoint,
+  type AttendanceRecord,
   type ClassGroup,
+  type DailyLearningNote,
   type NotificationItem,
   type ReportCard,
   type Student,
@@ -75,8 +87,10 @@ import { ReportEditorModal } from './components/ReportEditorModal';
 import { ClassManagementView } from './components/ClassManagementView';
 import { NotificationPanel } from './components/NotificationPanel';
 import { AssessmentModal } from './components/AssessmentModal';
+import { AttendanceRecapView } from './components/AttendanceRecapView';
+import { DailyNotesView } from './components/DailyNotesView';
 
-type NavTab = 'overview' | 'report' | 'classes' | 'notifications';
+type NavTab = 'overview' | 'notes' | 'report' | 'attendance' | 'classes' | 'notifications';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'ikhwanster@gmail.com';
 
@@ -95,6 +109,8 @@ export default function App() {
   const [students, setStudents] = useState<Student[]>([]);
   const [assessments, setAssessments] = useState<AssessmentPoint[]>([]);
   const [reports, setReports] = useState<ReportCard[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  const [dailyNotes, setDailyNotes] = useState<DailyLearningNote[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -157,29 +173,37 @@ export default function App() {
 
       if (isTeacher) {
         const assignedId = tProfile?.assignedClassId || '';
-        const [clsList, stuList, assList, repList, tList] = await Promise.all([
+        const [clsList, stuList, assList, repList, tList, attList, notesList] = await Promise.all([
           fetchClasses(adminFlag),
           fetchStudentsForTeacher(currentUser.uid, adminFlag, assignedId),
           fetchAssessmentsForTeacher(currentUser.uid, adminFlag, assignedId),
           fetchReportsForTeacher(currentUser.uid, adminFlag, assignedId),
           fetchTeachersList(currentUser.uid, adminFlag, assignedId),
+          fetchAttendanceForTeacher(currentUser.uid, adminFlag, assignedId),
+          fetchDailyNotesForTeacher(currentUser.uid, adminFlag, assignedId),
         ]);
         setClasses(clsList);
         setStudents(stuList);
         setAssessments(assList);
         setReports(repList);
         setTeachersList(tList);
+        setAttendanceRecords(attList);
+        setDailyNotes(notesList);
       } else {
-        const [stuList, assList, repList] = await Promise.all([
+        const [stuList, assList, repList, attList, notesList] = await Promise.all([
           fetchStudentsForParent(email, currentUser.uid),
           fetchAssessmentsForParent(email),
           fetchPublishedReportsForParent(email),
+          fetchAttendanceForParent(email),
+          fetchDailyNotesForParent(email),
         ]);
         setClasses([]);
         setStudents(stuList);
         setAssessments(assList);
         setReports(repList);
         setTeachersList([]);
+        setAttendanceRecords(attList);
+        setDailyNotes(notesList);
       }
     } catch (error) {
       setWorkspaceError(
@@ -196,6 +220,8 @@ export default function App() {
       setStudents([]);
       setAssessments([]);
       setReports([]);
+      setAttendanceRecords([]);
+      setDailyNotes([]);
       setNotifications([]);
       setTeacherProfile(null);
       return;
@@ -500,7 +526,9 @@ export default function App() {
   // Authenticated Workspace
   const navItems: { id: NavTab; label: string; icon: typeof LayoutDashboard; badge?: number; teacherOnly?: boolean }[] = [
     { id: 'overview', label: 'Grafik & Ringkasan', icon: TrendingUp },
+    { id: 'notes', label: 'Catatan Harian Belajar', icon: NotebookPen },
     { id: 'report', label: 'Raport Resmi & PDF', icon: BookOpen },
+    { id: 'attendance', label: isTeacherMode ? 'Absensi Bulanan' : 'Kehadiran Anak', icon: CalendarCheck },
     { id: 'classes', label: 'Manajemen Kelas', icon: Users, teacherOnly: true },
     { id: 'notifications', label: 'Notifikasi Nilai', icon: Bell, badge: unreadCount },
   ];
@@ -670,7 +698,7 @@ export default function App() {
             </span>
           </div>
 
-          <div className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-600">
+          <div className="hidden md:flex items-center gap-5 text-xs font-medium text-slate-600">
             <button
               type="button"
               onClick={() => setActiveTab('overview')}
@@ -680,10 +708,24 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('notes')}
+              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${currentTab === 'notes' ? 'text-violet-700 font-semibold' : ''}`}
+            >
+              Catatan Harian
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('report')}
               className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${currentTab === 'report' ? 'text-violet-700 font-semibold' : ''}`}
             >
               Raport PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('attendance')}
+              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${currentTab === 'attendance' ? 'text-violet-700 font-semibold' : ''}`}
+            >
+              Absensi
             </button>
             {isTeacherMode && (
               <button
@@ -837,7 +879,7 @@ export default function App() {
               <div className="h-32 bg-white border border-slate-200 rounded-xl animate-pulse" />
               <div className="h-72 bg-white border border-slate-200 rounded-xl animate-pulse" />
             </div>
-          ) : students.length === 0 ? (
+          ) : students.length === 0 && currentTab !== 'classes' ? (
             /* Empty State for New Teacher or Unlinked Parent */
             <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-12 text-center max-w-2xl mx-auto">
               <div className="mx-auto w-14 h-14 flex items-center justify-center mb-4">
@@ -1158,6 +1200,10 @@ export default function App() {
                     await loadWorkspaceData(user);
                   }}
                   onOpenAddAssessment={(stu) => setAssessmentTargetStudent(stu)}
+                  onOpenStudentNotes={(stu) => {
+                    setSelectedStudentId(stu.id);
+                    setActiveTab('notes');
+                  }}
                   onSelectStudentProgress={(stu) => {
                     setSelectedStudentId(stu.id);
                     setActiveTab('overview');
@@ -1180,6 +1226,57 @@ export default function App() {
                   onReassignTeacher={async (teacherUid, nextClassId, nextClassName) => {
                     if (!user) return;
                     await updateTeacherAssignment(teacherUid, nextClassId, nextClassName);
+                    await loadWorkspaceData(user);
+                  }}
+                />
+              )}
+
+              {currentTab === 'notes' && (
+                <DailyNotesView
+                  classes={classes}
+                  students={students}
+                  dailyNotes={dailyNotes}
+                  selectedStudent={selectedStudent}
+                  isTeacherMode={isTeacherMode}
+                  isAdmin={isAdmin}
+                  assignedClassId={teacherProfile?.assignedClassId}
+                  onSelectStudent={(stuId) => setSelectedStudentId(stuId)}
+                  onSaveNote={async (stu, input, existingNote) => {
+                    if (!user) return;
+                    const authorName =
+                      teacherProfile?.name || user.displayName || user.email || 'Guru Kelas';
+                    await saveDailyLearningNote(user.uid, authorName, stu, input, existingNote);
+                    await loadWorkspaceData(user);
+                  }}
+                  onDeleteNote={async (noteId) => {
+                    if (!user) return;
+                    await removeDailyLearningNote(noteId);
+                    await loadWorkspaceData(user);
+                  }}
+                  onOpenReportEditor={(stu) => {
+                    setSelectedStudentId(stu.id);
+                    const existing = reports.find((r) => r.studentId === stu.id);
+                    setReportEditorTarget({ student: stu, existing });
+                  }}
+                />
+              )}
+
+              {currentTab === 'attendance' && (
+                <AttendanceRecapView
+                  classes={classes}
+                  students={students}
+                  attendanceRecords={attendanceRecords}
+                  isTeacherMode={isTeacherMode}
+                  isAdmin={isAdmin}
+                  assignedClassId={teacherProfile?.assignedClassId}
+                  onSaveDailyAttendance={async (monthKey, dayOfMonth, entries) => {
+                    if (!user) return;
+                    await saveDailyClassAttendance(user.uid, monthKey, dayOfMonth, entries);
+                    await loadWorkspaceData(user);
+                  }}
+                  onSaveMonthlySummary={async (stu, monthKey, input, existingRecord) => {
+                    if (!user) return;
+                    await saveMonthlyAttendanceSummary(user.uid, stu, monthKey, input, existingRecord);
                     await loadWorkspaceData(user);
                   }}
                 />
@@ -1223,6 +1320,7 @@ export default function App() {
           student={reportEditorTarget.student}
           classGroup={classes.find((c) => c.id === reportEditorTarget.student.classId)}
           existingReport={reportEditorTarget.existing}
+          dailyNotes={dailyNotes.filter((n) => n.studentId === reportEditorTarget.student.id)}
           onClose={() => setReportEditorTarget(null)}
           onSave={async (data, notifyParent) => {
             await saveReportCard(

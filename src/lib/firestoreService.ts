@@ -16,14 +16,22 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   CLASS_LEVELS,
   clampNumber,
+  countFromDailyMap,
   makeSafeId,
   MAX_TEACHERS_PER_GROUP,
+  parseDailyLog,
   sanitizeString,
   SCHEMA_LIMITS,
   SCHOOL_IDENTITY,
   scoreToLevel,
+  serializeDailyLog,
   type AssessmentPoint,
+  type AttendanceRecord,
+  type AttendanceStatus,
   type ClassGroup,
+  type DailyLearningNote,
+  type DevelopmentalLevel,
+  type LearningNoteCategory,
   type NotificationItem,
   type ReportCard,
   type Student,
@@ -786,3 +794,293 @@ export async function claimTeacherInvite(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function fetchAttendanceForTeacher(
+  uid: string,
+  isAdminUser: boolean,
+  assignedClassId?: string
+): Promise<AttendanceRecord[]> {
+  const path = 'attendanceRecords';
+  try {
+    const q = isAdminUser
+      ? query(collection(db, path), limit(300))
+      : assignedClassId
+        ? query(collection(db, path), where('classId', '==', assignedClassId), limit(250))
+        : query(collection(db, path), where('teacherUid', '==', uid), limit(250));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as AttendanceRecord)
+      .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAttendanceForParent(email: string): Promise<AttendanceRecord[]> {
+  const path = 'attendanceRecords';
+  try {
+    const cleanEmail = email.trim().toLowerCase();
+    const q = query(collection(db, path), where('parentEmail', '==', cleanEmail), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as AttendanceRecord)
+      .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveDailyClassAttendance(
+  uid: string,
+  monthKey: string,
+  dayOfMonth: string,
+  entries: Array<{
+    student: Student;
+    status: AttendanceStatus;
+    existingRecord?: AttendanceRecord;
+  }>,
+  defaultEffectiveDays = 20
+): Promise<void> {
+  const cleanMonth = SCHEMA_LIMITS.MONTH_KEY_PATTERN.test(monthKey)
+    ? monthKey
+    : new Date().toISOString().slice(0, 7);
+  const cleanDay = dayOfMonth.padStart(2, '0').slice(0, 2);
+  let currentPath = 'attendanceRecords';
+  try {
+    const batch = writeBatch(db);
+    for (const item of entries) {
+      const safeStuId = item.student.id.replace(/[^a-zA-Z0-9_-]/g, '');
+      const recordId = item.existingRecord?.id || `att_${safeStuId}_${cleanMonth}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+      currentPath = `attendanceRecords/${recordId}`;
+      const ref = doc(db, 'attendanceRecords', recordId);
+
+      const map = parseDailyLog(item.existingRecord?.dailyLog || '');
+      map[cleanDay] = item.status;
+      const dailyLog = serializeDailyLog(map);
+      const counts = countFromDailyMap(map);
+      const baseEffective = item.existingRecord?.effectiveDays ?? defaultEffectiveDays;
+      const effectiveDays = clampNumber(
+        Math.max(baseEffective, counts.totalRecorded),
+        0,
+        SCHEMA_LIMITS.MONTHLY_DAYS_MAX
+      );
+
+      if (item.existingRecord) {
+        batch.update(ref, {
+          studentName: sanitizeString(item.student.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Siswa',
+          classId: item.student.classId,
+          className: sanitizeString(item.student.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+          parentEmail: sanitizeString(item.student.parentEmail.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
+          parentUid: item.student.parentUid || '',
+          effectiveDays,
+          hadirDays: clampNumber(counts.hadirDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          sickDays: clampNumber(counts.sickDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          permitDays: clampNumber(counts.permitDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          absentDays: clampNumber(counts.absentDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          dailyLog,
+          note: sanitizeString(item.existingRecord.note || '', SCHEMA_LIMITS.ATTENDANCE_NOTE_MAX),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          id: recordId,
+          studentId: item.student.id,
+          studentName: sanitizeString(item.student.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Siswa',
+          classId: item.student.classId,
+          className: sanitizeString(item.student.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+          teacherUid: uid,
+          parentEmail: sanitizeString(item.student.parentEmail.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
+          parentUid: item.student.parentUid || '',
+          monthKey: cleanMonth,
+          effectiveDays,
+          hadirDays: clampNumber(counts.hadirDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          sickDays: clampNumber(counts.sickDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          permitDays: clampNumber(counts.permitDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          absentDays: clampNumber(counts.absentDays, 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX),
+          dailyLog,
+          note: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, currentPath);
+  }
+}
+
+export async function saveMonthlyAttendanceSummary(
+  uid: string,
+  student: Student,
+  monthKey: string,
+  input: {
+    effectiveDays: number;
+    hadirDays: number;
+    sickDays: number;
+    permitDays: number;
+    absentDays: number;
+    note: string;
+  },
+  existingRecord?: AttendanceRecord
+): Promise<string> {
+  const cleanMonth = SCHEMA_LIMITS.MONTH_KEY_PATTERN.test(monthKey)
+    ? monthKey
+    : new Date().toISOString().slice(0, 7);
+  const safeStuId = student.id.replace(/[^a-zA-Z0-9_-]/g, '');
+  const recordId = existingRecord?.id || `att_${safeStuId}_${cleanMonth}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+  const path = `attendanceRecords/${recordId}`;
+
+  try {
+    const hadirDays = clampNumber(Math.round(input.hadirDays), 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX);
+    const sickDays = clampNumber(Math.round(input.sickDays), 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX);
+    const permitDays = clampNumber(Math.round(input.permitDays), 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX);
+    const absentDays = clampNumber(Math.round(input.absentDays), 0, SCHEMA_LIMITS.MONTHLY_DAYS_MAX);
+    const totalDays = hadirDays + sickDays + permitDays + absentDays;
+    const effectiveDays = clampNumber(
+      Math.max(Math.round(input.effectiveDays), totalDays),
+      0,
+      SCHEMA_LIMITS.MONTHLY_DAYS_MAX
+    );
+
+    const payload = {
+      studentName: sanitizeString(student.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Siswa',
+      classId: student.classId,
+      className: sanitizeString(student.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+      parentEmail: sanitizeString(student.parentEmail.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
+      parentUid: student.parentUid || '',
+      effectiveDays,
+      hadirDays,
+      sickDays,
+      permitDays,
+      absentDays,
+      dailyLog: existingRecord?.dailyLog || '',
+      note: sanitizeString(input.note, SCHEMA_LIMITS.ATTENDANCE_NOTE_MAX),
+    };
+
+    const ref = doc(db, 'attendanceRecords', recordId);
+    if (existingRecord) {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: recordId,
+        studentId: student.id,
+        teacherUid: uid,
+        monthKey: cleanMonth,
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return recordId;
+  } catch (error) {
+    handleFirestoreError(error, existingRecord ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function fetchDailyNotesForTeacher(
+  uid: string,
+  isAdminUser: boolean,
+  assignedClassId?: string
+): Promise<DailyLearningNote[]> {
+  const path = 'dailyNotes';
+  try {
+    const q = isAdminUser
+      ? query(collection(db, path), limit(400))
+      : assignedClassId
+        ? query(collection(db, path), where('classId', '==', assignedClassId), limit(300))
+        : query(collection(db, path), where('teacherUid', '==', uid), limit(300));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as DailyLearningNote)
+      .sort((a, b) => b.observedDate.localeCompare(a.observedDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchDailyNotesForParent(email: string): Promise<DailyLearningNote[]> {
+  const path = 'dailyNotes';
+  try {
+    const cleanEmail = email.trim().toLowerCase();
+    const q = query(collection(db, path), where('parentEmail', '==', cleanEmail), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as DailyLearningNote)
+      .sort((a, b) => b.observedDate.localeCompare(a.observedDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveDailyLearningNote(
+  uid: string,
+  teacherName: string,
+  student: Student,
+  input: {
+    observedDate: string;
+    semester: '1' | '2';
+    category: LearningNoteCategory;
+    level: DevelopmentalLevel;
+    activityTitle: string;
+    observation: string;
+  },
+  existingNote?: DailyLearningNote
+): Promise<string> {
+  const id = existingNote?.id || makeSafeId('dnote');
+  const path = `dailyNotes/${id}`;
+  try {
+    const observedDate = SCHEMA_LIMITS.DATE_PATTERN.test(input.observedDate)
+      ? input.observedDate
+      : new Date().toISOString().slice(0, 10);
+    const cleanPayload = {
+      studentName: sanitizeString(student.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Siswa',
+      classId: student.classId,
+      className: sanitizeString(student.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+      teacherName: sanitizeString(teacherName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Guru Kelas',
+      parentEmail: sanitizeString(student.parentEmail.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
+      parentUid: student.parentUid || '',
+      observedDate,
+      semester: input.semester === '1' ? ('1' as const) : ('2' as const),
+      category: input.category,
+      level: input.level,
+      activityTitle:
+        sanitizeString(input.activityTitle, SCHEMA_LIMITS.ACTIVITY_TITLE_MAX) || 'Kegiatan Belajar',
+      observation:
+        sanitizeString(input.observation, SCHEMA_LIMITS.OBSERVATION_MAX) || 'Aktif mengikuti kegiatan.',
+    };
+
+    const ref = doc(db, 'dailyNotes', id);
+    if (existingNote) {
+      await updateDoc(ref, {
+        ...cleanPayload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        studentId: student.id,
+        teacherUid: uid,
+        ...cleanPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingNote ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeDailyLearningNote(noteId: string): Promise<void> {
+  const path = `dailyNotes/${noteId}`;
+  try {
+    await deleteDoc(doc(db, 'dailyNotes', noteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

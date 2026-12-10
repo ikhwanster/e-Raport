@@ -283,6 +283,67 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'classId', 'className', 'teacherUid',
+          'parentEmail', 'parentUid', 'monthKey', 'effectiveDays', 'hadirDays',
+          'sickDays', 'permitDays', 'absentDays', 'dailyLog', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'classId', 'className', 'teacherUid',
+          'parentEmail', 'parentUid', 'monthKey', 'effectiveDays', 'hadirDays',
+          'sickDays', 'permitDays', 'absentDays', 'dailyLog', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 80
+        && isValidId(data.teacherUid)
+        && data.parentEmail is string && data.parentEmail.size() <= 150
+        && data.parentUid is string && data.parentUid.size() <= 128
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.effectiveDays is number && data.effectiveDays >= 0 && data.effectiveDays <= 31
+        && data.hadirDays is number && data.hadirDays >= 0 && data.hadirDays <= 31
+        && data.sickDays is number && data.sickDays >= 0 && data.sickDays <= 31
+        && data.permitDays is number && data.permitDays >= 0 && data.permitDays <= 31
+        && data.absentDays is number && data.absentDays >= 0 && data.absentDays <= 31
+        && data.dailyLog is string && data.dailyLog.size() <= 200
+        && data.note is string && data.note.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLearningNote(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'classId', 'className', 'teacherUid',
+          'teacherName', 'parentEmail', 'parentUid', 'observedDate', 'semester',
+          'category', 'level', 'activityTitle', 'observation', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'classId', 'className', 'teacherUid',
+          'teacherName', 'parentEmail', 'parentUid', 'observedDate', 'semester',
+          'category', 'level', 'activityTitle', 'observation', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 80
+        && isValidId(data.teacherUid)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.parentEmail is string && data.parentEmail.size() <= 150
+        && data.parentUid is string && data.parentUid.size() <= 128
+        && data.observedDate is string && data.observedDate.size() == 10 && data.observedDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.semester in ['1', '2']
+        && data.category in ['agama', 'jati_diri', 'literasi_stem']
+        && data.level in ['BB', 'MB', 'BSH', 'BSB']
+        && data.activityTitle is string && data.activityTitle.size() >= 1 && data.activityTitle.size() <= 120
+        && data.observation is string && data.observation.size() >= 1 && data.observation.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // Collection Rules
     // =========================================================
@@ -585,6 +646,87 @@ service cloud.firestore {
           (isVerified() && existing().recipientEmail.size() > 0 && existing().recipientEmail == request.auth.token.email)
         );
       allow delete: if isValidId(notificationId) && (isAdmin() || (isTeacher() && existing().teacherUid == request.auth.uid));
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow get: if isValidId(recordId) && (
+        (isTeacher() && (isAdmin() || existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId))) ||
+        isParentOfData(existing())
+      );
+      allow list: if (
+        (isTeacher() && (isAdmin() || resource.data.teacherUid == request.auth.uid || isAssignedGroupTeacher(resource.data.classId))) ||
+        isParentOfData(resource.data)
+      );
+      allow create: if isValidId(recordId)
+        && isTeacher()
+        && isValidAttendanceRecord(incoming())
+        && incoming().id == recordId
+        && incoming().teacherUid == request.auth.uid
+        && isAssignedGroupTeacher(incoming().classId)
+        && existsAfter(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId)
+        && isTeacher()
+        && isValidAttendanceRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().monthKey == existing().monthKey
+        && incoming().teacherUid == existing().teacherUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            (existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentName', 'classId', 'className', 'parentEmail', 'parentUid',
+              'effectiveDays', 'hadirDays', 'sickDays', 'permitDays', 'absentDays',
+              'dailyLog', 'note', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(recordId) && isTeacher() && (isAdmin() || existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId));
+    }
+
+    match /dailyNotes/{noteId} {
+      allow get: if isValidId(noteId) && (
+        (isTeacher() && (isAdmin() || existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId))) ||
+        isParentOfData(existing())
+      );
+      allow list: if (
+        (isTeacher() && (isAdmin() || resource.data.teacherUid == request.auth.uid || isAssignedGroupTeacher(resource.data.classId))) ||
+        isParentOfData(resource.data)
+      );
+      allow create: if isValidId(noteId)
+        && isTeacher()
+        && isValidDailyLearningNote(incoming())
+        && incoming().id == noteId
+        && incoming().teacherUid == request.auth.uid
+        && isAssignedGroupTeacher(incoming().classId)
+        && existsAfter(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(noteId)
+        && isTeacher()
+        && isValidDailyLearningNote(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().teacherUid == existing().teacherUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            (existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentName', 'classId', 'className', 'teacherName',
+              'parentEmail', 'parentUid', 'observedDate', 'semester',
+              'category', 'level', 'activityTitle', 'observation', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(noteId) && isTeacher() && (isAdmin() || existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId));
     }
   }
 }

@@ -4,6 +4,8 @@ export type UserRole = 'admin' | 'teacher' | 'parent';
 export type DevelopmentalLevel = 'BB' | 'MB' | 'BSH' | 'BSB';
 export type ReportStatus = 'draft' | 'published';
 export type NotificationType = 'assessment_new' | 'report_published' | 'parent_reflection';
+export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
+export type LearningNoteCategory = 'agama' | 'jati_diri' | 'literasi_stem';
 
 export const SCHOOL_IDENTITY = {
   name: 'BKB PAUD Pelangi Bangsa',
@@ -97,6 +99,12 @@ export const SCHEMA_LIMITS = {
   SCORE_MIN: 1,
   SCORE_MAX: 4,
   ATTENDANCE_MAX: 200,
+  MONTHLY_DAYS_MAX: 31,
+  DAILY_LOG_MAX: 200,
+  ATTENDANCE_NOTE_MAX: 300,
+  ACTIVITY_TITLE_MAX: 120,
+  OBSERVATION_MAX: 1000,
+  MONTH_KEY_PATTERN: /^\d{4}-\d{2}$/,
 } as const;
 
 export function sanitizeString(val: string, maxLength: number): string {
@@ -289,3 +297,189 @@ export interface NotificationItem {
   createdByUid: string;
   createdAt?: Timestamp;
 }
+
+export interface AttendanceRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  className: string;
+  teacherUid: string;
+  parentEmail: string;
+  parentUid: string;
+  monthKey: string;
+  effectiveDays: number;
+  hadirDays: number;
+  sickDays: number;
+  permitDays: number;
+  absentDays: number;
+  dailyLog: string;
+  note: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export const ATTENDANCE_STATUS_META: Record<
+  AttendanceStatus,
+  { code: AttendanceStatus; label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  H: {
+    code: 'H',
+    label: 'Hadir',
+    shortLabel: 'Hadir',
+    color: '#059669',
+    bg: '#ECFDF5',
+    border: '#A7F3D0',
+  },
+  S: {
+    code: 'S',
+    label: 'Sakit',
+    shortLabel: 'Sakit',
+    color: '#0284C7',
+    bg: '#F0F9FF',
+    border: '#BAE6FD',
+  },
+  I: {
+    code: 'I',
+    label: 'Izin',
+    shortLabel: 'Izin',
+    color: '#D97706',
+    bg: '#FFFBEB',
+    border: '#FDE68A',
+  },
+  A: {
+    code: 'A',
+    label: 'Tanpa Keterangan',
+    shortLabel: 'Alpa',
+    color: '#DC2626',
+    bg: '#FEF2F2',
+    border: '#FECACA',
+  },
+};
+
+export function parseDailyLog(dailyLog: string): Record<string, AttendanceStatus> {
+  const map: Record<string, AttendanceStatus> = {};
+  if (!dailyLog) return map;
+  for (const token of dailyLog.split(',')) {
+    const [dayRaw, codeRaw] = token.trim().split(':');
+    if (
+      dayRaw &&
+      /^\d{2}$/.test(dayRaw) &&
+      (codeRaw === 'H' || codeRaw === 'S' || codeRaw === 'I' || codeRaw === 'A')
+    ) {
+      map[dayRaw] = codeRaw;
+    }
+  }
+  return map;
+}
+
+export function serializeDailyLog(map: Record<string, AttendanceStatus>): string {
+  return Object.keys(map)
+    .filter((d) => /^\d{2}$/.test(d))
+    .sort()
+    .map((d) => `${d}:${map[d]}`)
+    .join(',')
+    .slice(0, SCHEMA_LIMITS.DAILY_LOG_MAX);
+}
+
+export function countFromDailyMap(map: Record<string, AttendanceStatus>): {
+  hadirDays: number;
+  sickDays: number;
+  permitDays: number;
+  absentDays: number;
+  totalRecorded: number;
+} {
+  let hadirDays = 0;
+  let sickDays = 0;
+  let permitDays = 0;
+  let absentDays = 0;
+  for (const status of Object.values(map)) {
+    if (status === 'H') hadirDays += 1;
+    else if (status === 'S') sickDays += 1;
+    else if (status === 'I') permitDays += 1;
+    else if (status === 'A') absentDays += 1;
+  }
+  return {
+    hadirDays,
+    sickDays,
+    permitDays,
+    absentDays,
+    totalRecorded: hadirDays + sickDays + permitDays + absentDays,
+  };
+}
+
+export function formatMonthLabel(monthKey: string): string {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return monthKey;
+  const [yearStr, monthStr] = monthKey.split('-');
+  const monthNames = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+  const mIdx = Number(monthStr) - 1;
+  return `${monthNames[mIdx] || monthStr} ${yearStr}`;
+}
+
+export interface DailyLearningNote {
+  id: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  className: string;
+  teacherUid: string;
+  teacherName: string;
+  parentEmail: string;
+  parentUid: string;
+  observedDate: string;
+  semester: '1' | '2';
+  category: LearningNoteCategory;
+  level: DevelopmentalLevel;
+  activityTitle: string;
+  observation: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export const LEARNING_CATEGORY_META: Record<
+  LearningNoteCategory,
+  { id: LearningNoteCategory; indexLabel: string; label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  agama: {
+    id: 'agama',
+    indexLabel: '01',
+    label: 'Nilai Agama dan Budi Pekerti',
+    shortLabel: 'Agama & Budi Pekerti',
+    color: '#059669',
+    bg: '#ECFDF5',
+    border: '#A7F3D0',
+  },
+  jati_diri: {
+    id: 'jati_diri',
+    indexLabel: '02',
+    label: 'Jati Diri',
+    shortLabel: 'Jati Diri',
+    color: '#7C3AED',
+    bg: '#F5F3FF',
+    border: '#DDD6FE',
+  },
+  literasi_stem: {
+    id: 'literasi_stem',
+    indexLabel: '03',
+    label: 'Dasar-dasar Literasi & Matematika, Sains, Teknologi, Rekayasa dan Seni',
+    shortLabel: 'Literasi & STEAM',
+    color: '#0284C7',
+    bg: '#F0F9FF',
+    border: '#BAE6FD',
+  },
+};
+
+

@@ -188,6 +188,55 @@ export async function seedReferenceYumnaData(teacherUid: string, parentEmailFall
       createdAt: serverTimestamp(),
     });
 
+    const sampleNotes = [
+      {
+        id: 'dnote_yumna_agama_1',
+        observedDate: '2026-03-11',
+        semester: '2',
+        category: 'agama',
+        level: 'BSB',
+        activityTitle: 'Praktik Wudhu & Doa Harian',
+        observation:
+          'Yumna mengikuti urutan gerakan wudhu dengan tertib dan melafalkan doa sebelum makan serta doa belajar dengan lancar tanpa perlu diingatkan.',
+      },
+      {
+        id: 'dnote_yumna_jati_1',
+        observedDate: '2026-04-08',
+        semester: '2',
+        category: 'jati_diri',
+        level: 'BSB',
+        activityTitle: 'Permainan Gobak Sodor & Clay',
+        observation:
+          'Yumna sabar menunggu giliran mencuci tangan, menaati aturan permainan gobak sodor bersama teman, dan membentuk clay menjadi buah-buahan dengan koordinasi jari yang rapi.',
+      },
+      {
+        id: 'dnote_yumna_lit_1',
+        observedDate: '2026-05-14',
+        semester: '2',
+        category: 'literasi_stem',
+        level: 'BSB',
+        activityTitle: 'Eksperimen Mencairkan Coklat & Loose Parts',
+        observation:
+          'Yumna antusias mengamati perubahan coklat blok menjadi cair, menuliskan angka 11 di papan tulis, dan merangkai mobil-mobilan dari bahan lepasan.',
+      },
+    ];
+
+    for (const note of sampleNotes) {
+      batch.set(doc(db, 'dailyNotes', note.id), {
+        ...note,
+        studentId,
+        studentName: 'Yumna Hadika Afra',
+        classId,
+        className: 'Bulan',
+        teacherUid,
+        teacherName: 'Mariani Hustanti, S.E.',
+        parentEmail: cleanParentEmail,
+        parentUid: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, currentPath);
