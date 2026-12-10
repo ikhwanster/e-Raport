@@ -1,0 +1,6 @@
+{
+  "name": "Raport Digital BKB PAUD Pelangi Bangsa",
+  "description": "Aplikasi raport digital, grafik perkembangan belajar siswa, notifikasi nilai terbaru, manajemen kelas, dan ekspor PDF resmi untuk guru dan orang tua BKB PAUD Pelangi Bangsa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

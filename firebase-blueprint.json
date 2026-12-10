@@ -1,0 +1,749 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna aplikasi raport digital (guru/admin atau orang tua murid).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "teacher", "parent"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Profil guru kelas yang terverifikasi untuk mengelola kelas dan raport.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "roleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "nuptk", "roleTitle", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "TeacherInvite": {
+      "title": "TeacherInvite",
+      "description": "Undangan guru yang dibuat oleh admin untuk mengaktifkan akun guru.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "email", "name", "nuptk", "used", "createdByUid", "createdAt"]
+    },
+    "ClassGroup": {
+      "title": "ClassGroup",
+      "description": "Kelompok belajar atau kelas di BKB PAUD Pelangi Bangsa.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "teacherNuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "principalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "principalNuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "schoolName",
+        "academicYear",
+        "semester",
+        "teacherUid",
+        "teacherName",
+        "teacherNuptk",
+        "principalName",
+        "principalNuptk",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data peserta didik dalam kelompok belajar beserta email wali untuk akses orang tua.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nickname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "ageLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "parentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "parentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "classId",
+        "className",
+        "teacherUid",
+        "fullName",
+        "nickname",
+        "ageLabel",
+        "heightCm",
+        "weightKg",
+        "parentName",
+        "parentEmail",
+        "parentUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssessmentPoint": {
+      "title": "AssessmentPoint",
+      "description": "Catatan penilaian perkembangan berkala untuk grafik kemajuan belajar siswa dari waktu ke waktu.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "recordedDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "agamaScore": {
+          "type": "number"
+        },
+        "jatiDiriScore": {
+          "type": "number"
+        },
+        "literasiStemScore": {
+          "type": "number"
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "classId",
+        "teacherUid",
+        "parentEmail",
+        "parentUid",
+        "periodLabel",
+        "recordedDate",
+        "semester",
+        "agamaScore",
+        "jatiDiriScore",
+        "literasiStemScore",
+        "heightCm",
+        "weightKg",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReportCard": {
+      "title": "ReportCard",
+      "description": "Dokumen Raport Semester resmi BKB PAUD Pelangi Bangsa beserta narasi capaian, refleksi, dan absensi.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ageLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "semesterLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "teacherNuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "principalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "principalNuptk": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "reportCity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "reportDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "agamaNarrative": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "agamaSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "agamaLevel": {
+          "type": "string",
+          "enum": ["BB", "MB", "BSH", "BSB"]
+        },
+        "jatiDiriNarrative": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "jatiDiriSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "jatiDiriLevel": {
+          "type": "string",
+          "enum": ["BB", "MB", "BSH", "BSB"]
+        },
+        "literasiNarrative": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "literasiSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "literasiLevel": {
+          "type": "string",
+          "enum": ["BB", "MB", "BSH", "BSB"]
+        },
+        "teacherReflection": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2500
+        },
+        "parentReflection": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2500
+        },
+        "parentSignerName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "sickDays": {
+          "type": "number"
+        },
+        "permitDays": {
+          "type": "number"
+        },
+        "absentDays": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "classId",
+        "teacherUid",
+        "parentEmail",
+        "parentUid",
+        "schoolName",
+        "className",
+        "studentName",
+        "ageLabel",
+        "semesterLabel",
+        "semester",
+        "academicYear",
+        "heightCm",
+        "weightKg",
+        "teacherName",
+        "teacherNuptk",
+        "principalName",
+        "principalNuptk",
+        "reportCity",
+        "reportDate",
+        "agamaNarrative",
+        "agamaSummary",
+        "agamaLevel",
+        "jatiDiriNarrative",
+        "jatiDiriSummary",
+        "jatiDiriLevel",
+        "literasiNarrative",
+        "literasiSummary",
+        "literasiLevel",
+        "teacherReflection",
+        "parentReflection",
+        "parentSignerName",
+        "sickDays",
+        "permitDays",
+        "absentDays",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Notifikasi real-time untuk guru dan orang tua saat ada nilai terbaru, raport terbit, atau refleksi orang tua.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150
+        },
+        "recipientRole": {
+          "type": "string",
+          "enum": ["parent", "teacher"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["assessment_new", "report_published", "parent_reflection"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "relatedId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "studentName",
+        "teacherUid",
+        "recipientEmail",
+        "recipientRole",
+        "type",
+        "title",
+        "message",
+        "relatedId",
+        "isRead",
+        "createdByUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Data profil akun pengguna yang terisolasi berdasarkan UID."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Daftar guru aktif yang diizinkan mengelola kelas dan raport."
+    },
+    "/teacherInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TeacherInvite" },
+      "description": "Kode aktivasi akun guru yang dibuat oleh administrator."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassGroup" },
+      "description": "Daftar kelompok belajar (kelas) PAUD."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Data siswa peserta didik dan email wali murid tertaut."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentPoint" },
+      "description": "Riwayat nilai berkala per periode untuk grafik perkembangan siswa."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportCard" },
+      "description": "Dokumen raport resmi semester PAUD."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Notifikasi pembaruan nilai, penerbitan raport, dan refleksi orang tua."
+    }
+  }
+}
