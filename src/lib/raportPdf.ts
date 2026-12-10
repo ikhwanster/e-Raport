@@ -9,39 +9,39 @@ import {
   type Student,
 } from '../types/raport';
 
-function drawSchoolHeader(doc: jsPDF): number {
-  // Rainbow emblem on left (cx=28, cy=22)
-  const cx = 28;
-  const cy = 24;
-  const bands = [
-    { r: 12, color: [239, 68, 68] as const },
-    { r: 10.5, color: [245, 158, 11] as const },
-    { r: 9, color: [34, 197, 94] as const },
-    { r: 7.5, color: [59, 130, 246] as const },
-  ];
-  for (const band of bands) {
-    doc.setDrawColor(band.color[0], band.color[1], band.color[2]);
-    doc.setLineWidth(1.2);
-    // Draw upper arc using segments
-    const steps = 20;
-    for (let i = 0; i < steps; i++) {
-      const a1 = Math.PI + (Math.PI * i) / steps;
-      const a2 = Math.PI + (Math.PI * (i + 1)) / steps;
-      doc.line(
-        cx + Math.cos(a1) * band.r,
-        cy + Math.sin(a1) * band.r,
-        cx + Math.cos(a2) * band.r,
-        cy + Math.sin(a2) * band.r
-      );
-    }
+const LOGO_URL = '/assets/aistudio/Logo_PAUD_PNG_3f6470b2.png';
+let cachedLogoDataUrl: string | null = null;
+
+async function getSchoolLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl) return cachedLogoDataUrl;
+  try {
+    const res = await fetch(LOGO_URL);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    if (dataUrl) cachedLogoDataUrl = dataUrl;
+    return dataUrl;
+  } catch {
+    return null;
   }
-  // Purple ribbon beneath emblem
-  doc.setFillColor(126, 34, 206);
-  doc.roundedRect(14, 25, 28, 4.5, 1, 1, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(5.5);
-  doc.text('PELANGI BANGSA', cx, 28.1, { align: 'center' });
+}
+
+function drawSchoolHeader(doc: jsPDF, logoDataUrl: string | null): number {
+  if (logoDataUrl) {
+    doc.addImage(logoDataUrl, 'PNG', 16, 11.5, 26, 21.5);
+  } else {
+    doc.setFillColor(126, 34, 206);
+    doc.roundedRect(14, 20, 28, 8, 1.5, 1.5, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6);
+    doc.text('PELANGI BANGSA', 28, 25, { align: 'center' });
+  }
 
   doc.setTextColor(126, 34, 206);
   doc.setFont('helvetica', 'bold');
@@ -141,11 +141,12 @@ function drawNarrativeBox(
   }
 }
 
-export function exportReportCardPdf(report: ReportCard): void {
+export async function exportReportCardPdf(report: ReportCard): Promise<void> {
+  const logoDataUrl = await getSchoolLogoDataUrl();
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   // ==================== PAGE 1 ====================
-  let y = drawSchoolHeader(doc);
+  let y = drawSchoolHeader(doc, logoDataUrl);
 
   // Title banner
   doc.setFillColor(226, 232, 240);
@@ -190,21 +191,21 @@ export function exportReportCardPdf(report: ReportCard): void {
 
   // ==================== PAGE 2 ====================
   doc.addPage();
-  y = drawSchoolHeader(doc);
+  y = drawSchoolHeader(doc, logoDataUrl);
   y = drawSectionBanner(doc, y, 'Jati Diri');
   drawNarrativeBox(doc, y, report.jatiDiriNarrative, report.jatiDiriSummary, 272);
   drawSchoolFooter(doc);
 
   // ==================== PAGE 3 ====================
   doc.addPage();
-  y = drawSchoolHeader(doc);
+  y = drawSchoolHeader(doc, logoDataUrl);
   y = drawSectionBanner(doc, y, 'Dasar – dasar Literasi & Matematika, Sains, Teknologi, Rekayasa dan Seni');
   drawNarrativeBox(doc, y, report.literasiNarrative, report.literasiSummary, 272);
   drawSchoolFooter(doc);
 
   // ==================== PAGE 4 ====================
   doc.addPage();
-  y = drawSchoolHeader(doc);
+  y = drawSchoolHeader(doc, logoDataUrl);
 
   // Refleksi Guru
   y = drawSectionBanner(doc, y, 'Refleksi Guru');
@@ -295,13 +296,14 @@ export function exportReportCardPdf(report: ReportCard): void {
   doc.save(`Raport_${safeFile}_Sem${report.semester}.pdf`);
 }
 
-export function exportClassSummaryPdf(
+export async function exportClassSummaryPdf(
   classGroup: ClassGroup,
   students: Student[],
   assessments: AssessmentPoint[]
-): void {
+): Promise<void> {
+  const logoDataUrl = await getSchoolLogoDataUrl();
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  let y = drawSchoolHeader(doc);
+  let y = drawSchoolHeader(doc, logoDataUrl);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
@@ -343,7 +345,7 @@ export function exportClassSummaryPdf(
     if (y > 265) {
       drawSchoolFooter(doc);
       doc.addPage();
-      y = drawSchoolHeader(doc) + 4;
+      y = drawSchoolHeader(doc, logoDataUrl) + 4;
     }
     const stuAss = assessments
       .filter((a) => a.studentId === stu.id)
