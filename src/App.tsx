@@ -228,11 +228,18 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
-      setAuthError(
-        error instanceof Error
-          ? error.message
-          : 'Gagal masuk dengan akun Google. Silakan coba kembali.'
-      );
+      const code = (error as { code?: string })?.code || '';
+      const rawMessage = error instanceof Error ? error.message : '';
+      if (code === 'auth/unauthorized-domain' || rawMessage.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain-vercel-anda';
+        setAuthError(
+          `Domain "${host}" belum didaftarkan di Firebase Authentication. Tambahkan "${host}" pada menu Authentication > Settings > Authorized domains di Firebase Console.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Jendela login Google ditutup sebelum proses masuk selesai.');
+      } else {
+        setAuthError(rawMessage || 'Gagal masuk dengan akun Google. Silakan coba kembali.');
+      }
     } finally {
       setSigningIn(false);
     }
