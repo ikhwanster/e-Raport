@@ -18,7 +18,6 @@ import {
   CalendarCheck,
   Download,
   FileText,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -33,9 +32,10 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './lib/firebase';
 import {
   addAssessmentWithNotification,
+  addParentManually,
+  approveTeacherQrPass,
   claimQrAccessPassByCode,
   claimTeacherInvite,
-  createQrAccessPass,
   createTeacherInvite,
   deleteQrAccessPass,
   ensureAllThreeLevelGroups,
@@ -49,6 +49,7 @@ import {
   fetchDailyNotesForTeacher,
   fetchPublishedReportsForParent,
   fetchQrPassesForAdmin,
+  fetchQrPassesForEmail,
   fetchQrPassesForTeacher,
   fetchReportsForTeacher,
   fetchStudentsForParent,
@@ -62,6 +63,7 @@ import {
   removeClassGroup,
   removeDailyLearningNote,
   removeStudent,
+  requestTeacherQrApproval,
   revokeQrAccessPass,
   saveClassGroup,
   saveDailyClassAttendance,
@@ -76,8 +78,8 @@ import {
 import { seedReferenceYumnaData } from './lib/seedReferenceData';
 import { exportReportCardPdf } from './lib/raportPdf';
 import {
+  BOOTSTRAP_ADMIN_EMAIL,
   LEVEL_META,
-  SCHOOL_IDENTITY,
   extractQrCodeFromText,
   scoreToLevel,
   type AssessmentPoint,
@@ -102,10 +104,9 @@ import { AttendanceRecapView } from './components/AttendanceRecapView';
 import { DailyNotesView } from './components/DailyNotesView';
 import { QrLoginPage } from './components/QrLoginPage';
 import { QrAccessAdminView } from './components/QrAccessAdminView';
+import { TeacherAccessRequestCard } from './components/TeacherAccessRequestCard';
 
 type NavTab = 'overview' | 'notes' | 'report' | 'attendance' | 'classes' | 'qr' | 'notifications';
-
-const BOOTSTRAP_ADMIN_EMAIL = 'ikhwanster@gmail.com';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -126,6 +127,7 @@ export default function App() {
   const [dailyNotes, setDailyNotes] = useState<DailyLearningNote[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [qrPasses, setQrPasses] = useState<QrAccessPass[]>([]);
+  const [myQrPasses, setMyQrPasses] = useState<QrAccessPass[]>([]);
 
   const [pendingQrCode, setPendingQrCode] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
@@ -156,9 +158,11 @@ export default function App() {
   } | null>(null);
 
   const userEmail = (user?.email || '').toLowerCase();
+  // Pure role separation: ikhwanster@gmail.com is strictly Admin Sekolah (never teacher or parent)
   const isAdmin = Boolean(user && user.emailVerified && userEmail === BOOTSTRAP_ADMIN_EMAIL);
-  const isTeacherAccount = Boolean(isAdmin || teacherProfile);
-  const isTeacherMode = isTeacherAccount && !viewAsParent;
+  const isTeacher = Boolean(!isAdmin && teacherProfile);
+  const hasStaffAccess = isAdmin || isTeacher;
+  const isTeacherMode = isAdmin || (isTeacher && !viewAsParent);
 
   useEffect(() => {
     pendingQrCodeRef.current = pendingQrCode;
@@ -199,7 +203,10 @@ export default function App() {
         adminFlag
       );
 
+      let tProfile = adminFlag ? null : await fetchTeacherProfile(currentUser.uid);
+
       // Verify and redeem pending QR login pass if present
+      let verifiedTeacherPass = false;
       const codeToVerify = pendingQrCodeRef.current;
       if (codeToVerify) {
         pendingQrCodeRef.current = '';
@@ -207,28 +214,39 @@ export default function App() {
         try {
           const qrResult = await claimQrAccessPassByCode(currentUser.uid, email, codeToVerify);
           if (qrResult.status === 'claimed') {
+            if (qrResult.pass?.targetRole === 'teacher') {
+              verifiedTeacherPass = true;
+            }
             const roleLabel =
               qrResult.pass?.targetRole === 'teacher' ? 'Guru Kelas' : 'Orang Tua / Wali Murid';
             setQrBannerMessage({
               tone: 'success',
-              text: `Kartu QR terverifikasi (${qrResult.pass?.passCode}). Akun Google Anda telah cocok sebagai ${roleLabel}${
+              text: `Kartu QR terverifikasi (${qrResult.pass?.passCode}). Akses Anda aktif sebagai ${roleLabel}${
                 qrResult.pass?.className ? ` · Kelompok ${qrResult.pass.className}` : ''
               }.`,
             });
           } else if (qrResult.status === 'already_claimed') {
+            if (qrResult.pass?.targetRole === 'teacher') {
+              verifiedTeacherPass = true;
+            }
             setQrBannerMessage({
               tone: 'success',
-              text: `Kartu QR (${qrResult.pass?.passCode}) sudah terverifikasi sebelumnya untuk akun Google ini.`,
+              text: `Kartu QR (${qrResult.pass?.passCode}) terverifikasi. Selamat datang kembali di browser ini.`,
+            });
+          } else if (qrResult.status === 'pending') {
+            setQrBannerMessage({
+              tone: 'warning',
+              text: `Kartu QR Anda masih menunggu persetujuan Admin. Anda belum dapat masuk sebagai Guru Kelas sampai Admin menyetujuinya.`,
             });
           } else if (qrResult.status === 'revoked') {
             setQrBannerMessage({
               tone: 'warning',
-              text: `Kartu QR (${qrResult.pass?.passCode || codeToVerify}) telah dicabut oleh Admin. Silakan minta kartu QR baru.`,
+              text: `Kartu QR (${qrResult.pass?.passCode || codeToVerify}) telah dicabut atau ditolak oleh Admin. Silakan hubungi Admin.`,
             });
           } else {
             setQrBannerMessage({
               tone: 'warning',
-              text: `Kode QR (${codeToVerify}) tidak cocok dengan email Google ${email}. Pastikan Anda masuk menggunakan email yang didaftarkan oleh Admin.`,
+              text: `Kode QR (${codeToVerify}) tidak cocok dengan email Google ${email}. Pastikan Anda masuk menggunakan email yang disetujui Admin.`,
             });
           }
         } catch {
@@ -239,16 +257,38 @@ export default function App() {
         }
       }
 
-      const tProfile = await fetchTeacherProfile(currentUser.uid);
-      setTeacherProfile(tProfile);
+      // Fetch non-admin teacher invites and own QR passes (for approval status & auto-activation)
+      if (!adminFlag && !tProfile) {
+        const [invites, ownPasses] = await Promise.all([
+          fetchTeacherInvites(email),
+          fetchQrPassesForEmail(email),
+        ]);
+        const unusedInvites = invites.filter((inv) => !inv.used);
+        setMyQrPasses(ownPasses);
 
-      const isTeacher = adminFlag || Boolean(tProfile);
-      if (!isTeacher) {
-        const invites = await fetchTeacherInvites(email);
-        setPendingInvites(invites.filter((inv) => !inv.used));
+        // Auto-activate teacher account when logging in with an Admin-approved active/claimed teacher QR
+        if (verifiedTeacherPass && unusedInvites.length > 0) {
+          try {
+            await claimTeacherInvite(currentUser.uid, unusedInvites[0]);
+            tProfile = await fetchTeacherProfile(currentUser.uid);
+            setPendingInvites([]);
+            setQrBannerMessage({
+              tone: 'success',
+              text: `Login QR Guru berhasil! Akun Guru Kelas (${unusedInvites[0].name} · Kelompok ${unusedInvites[0].assignedClassName}) telah aktif di browser Anda.`,
+            });
+          } catch {
+            setPendingInvites(unusedInvites);
+          }
+        } else {
+          setPendingInvites(unusedInvites);
+        }
       } else {
         setPendingInvites([]);
+        setMyQrPasses([]);
       }
+
+      setTeacherProfile(tProfile);
+      const hasStaff = adminFlag || Boolean(tProfile);
 
       if (adminFlag) {
         const allInvites = await fetchTeacherInvites();
@@ -257,7 +297,7 @@ export default function App() {
         setAdminInvites([]);
       }
 
-      if (isTeacher) {
+      if (hasStaff) {
         const assignedId = tProfile?.assignedClassId || '';
         const [clsList, stuList, assList, repList, tList, attList, notesList, qrList] =
           await Promise.all([
@@ -276,7 +316,8 @@ export default function App() {
         setStudents(stuList);
         setAssessments(assList);
         setReports(repList);
-        setTeachersList(tList);
+        // Never include pure admin UID in the teacher roster
+        setTeachersList(adminFlag ? tList.filter((t) => t.uid !== currentUser.uid) : tList);
         setAttendanceRecords(attList);
         setDailyNotes(notesList);
         setQrPasses(qrList);
@@ -316,6 +357,7 @@ export default function App() {
       setDailyNotes([]);
       setNotifications([]);
       setQrPasses([]);
+      setMyQrPasses([]);
       setTeacherProfile(null);
       return;
     }
@@ -469,13 +511,23 @@ export default function App() {
   }
 
   // Authenticated Workspace
+  const pendingQrApprovalCount = isAdmin
+    ? qrPasses.filter((p) => p.status === 'pending').length
+    : 0;
+
   const navItems: { id: NavTab; label: string; icon: typeof LayoutDashboard; badge?: number; teacherOnly?: boolean }[] = [
     { id: 'overview', label: 'Grafik & Ringkasan', icon: TrendingUp },
     { id: 'notes', label: 'Catatan Harian Belajar', icon: NotebookPen },
     { id: 'report', label: 'Raport Resmi & PDF', icon: BookOpen },
     { id: 'attendance', label: isTeacherMode ? 'Absensi Bulanan' : 'Kehadiran Anak', icon: CalendarCheck },
     { id: 'classes', label: 'Manajemen Kelas', icon: Users, teacherOnly: true },
-    { id: 'qr', label: 'Akses & QR Login', icon: QrCode, teacherOnly: true },
+    {
+      id: 'qr',
+      label: 'Akses & QR Login',
+      icon: QrCode,
+      teacherOnly: true,
+      badge: pendingQrApprovalCount,
+    },
     { id: 'notifications', label: 'Notifikasi Nilai', icon: Bell, badge: unreadCount },
   ];
 
@@ -494,11 +546,13 @@ export default function App() {
               Pelangi Bangsa
             </p>
             <p className="text-[11px] text-slate-500 truncate">
-              {isTeacherMode
-                ? teacherProfile?.assignedClassName
-                  ? `Portal Guru · ${teacherProfile.assignedClassName}`
-                  : 'Portal Guru & Admin'
-                : 'Portal Orang Tua'}
+              {isAdmin
+                ? 'Admin Sekolah'
+                : isTeacherMode
+                  ? teacherProfile?.assignedClassName
+                    ? `Guru Kelas · ${teacherProfile.assignedClassName}`
+                    : 'Guru Kelas'
+                  : 'Orang Tua / Wali Murid'}
             </p>
           </div>
         </div>
@@ -756,14 +810,18 @@ export default function App() {
             </div>
           )}
 
-          {/* Workspace Toolbar (Mode Switch for Teachers/Admin + Mobile Student Selector) */}
-          {(isTeacherAccount || students.length > 1) && (
+          {/* Workspace Toolbar (Pure role label + Student selector + Teacher-only preview switch) */}
+          {(hasStaffAccess || students.length > 1) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span>
                   Peran Aktif:{' '}
                   <strong className="text-slate-800">
-                    {isTeacherMode ? 'Guru Kelas / Pengelola' : 'Orang Tua / Wali Murid'}
+                    {isAdmin
+                      ? 'Admin Sekolah'
+                      : isTeacherMode
+                        ? 'Guru Kelas'
+                        : 'Orang Tua / Wali Murid'}
                   </strong>
                 </span>
                 {selectedStudent && (
@@ -794,7 +852,7 @@ export default function App() {
                   </select>
                 )}
 
-                {isTeacherAccount && (
+                {isTeacher && (
                   <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg">
                     <button
                       type="button"
@@ -862,17 +920,35 @@ export default function App() {
               {isTeacherMode ? (
                 <>
                   <h2 className="font-display text-xl font-bold text-slate-900">
-                    Selamat Datang di Portal Guru BKB PAUD Pelangi Bangsa
+                    {isAdmin
+                      ? 'Selamat Datang di Panel Admin BKB PAUD Pelangi Bangsa'
+                      : 'Selamat Datang di Portal Guru BKB PAUD Pelangi Bangsa'}
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                    Database Firestore Anda telah siap. Anda dapat langsung memuat data contoh resmi Raport Semester 2 ananda Yumna Hadika Afra (Kelompok Bulan) sesuai dokumen referensi, atau mulai membuat kelompok belajar baru secara manual.
+                    {isAdmin
+                      ? 'Sebagai Admin Sekolah, Anda mengelola kelompok belajar, menambah guru & orang tua secara manual, menyetujui permohonan QR guru, serta memantau seluruh data raport. Anda dapat memulai dengan memuat data contoh resmi atau mengelola data secara manual.'
+                      : 'Database Firestore Anda telah siap. Anda dapat langsung memuat data contoh resmi Raport Semester 2 ananda Yumna Hadika Afra (Kelompok Bulan) sesuai dokumen referensi, atau mulai membuat kelompok belajar baru secara manual.'}
                   </p>
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('qr')}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-violet-700 hover:bg-violet-800 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        Kelola Guru, Orang Tua & QR
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={seeding}
                       onClick={handleSeedReference}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-violet-700 hover:bg-violet-800 rounded-lg transition-colors whitespace-nowrap"
+                      className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                        isAdmin
+                          ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                          : 'text-white bg-violet-700 hover:bg-violet-800'
+                      }`}
                     >
                       <Sparkles className="w-4 h-4" />
                       {seeding ? 'Memuat Data Referensi...' : 'Muat Data Referensi Raport Yumna'}
@@ -890,11 +966,20 @@ export default function App() {
               ) : (
                 <>
                   <h2 className="font-display text-xl font-bold text-slate-900">
-                    Akun Orang Tua Belum Tertaut ke Siswa
+                    Akun Belum Tertaut ke Siswa atau Kelas
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                    Email Google Anda (<span className="font-mono text-slate-900">{user.email}</span>) belum ditautkan ke data anak didik di BKB PAUD Pelangi Bangsa. Mohon hubungi Guru Kelas untuk menautkan email Anda pada menu Manajemen Kelas.
+                    Email Google Anda (<span className="font-mono text-slate-900">{user.email}</span>) belum ditautkan ke data anak didik sebagai orang tua/wali. Jika Anda orang tua murid, mohon hubungi Admin atau Guru Kelas.
                   </p>
+                  <TeacherAccessRequestCard
+                    userEmail={userEmail}
+                    defaultName={user.displayName || userEmail.split('@')[0]}
+                    myQrPasses={myQrPasses}
+                    onSubmitRequest={async (input) => {
+                      await requestTeacherQrApproval(user.uid, userEmail, input);
+                      await loadWorkspaceData(user);
+                    }}
+                  />
                 </>
               )}
             </div>
@@ -1210,6 +1295,7 @@ export default function App() {
                   qrPasses={qrPasses}
                   classes={classes}
                   students={students}
+                  teachers={teachersList}
                   teacherInvites={adminInvites}
                   isAdmin={isAdmin}
                   assignedClassId={teacherProfile?.assignedClassId}
@@ -1225,9 +1311,30 @@ export default function App() {
                     await loadWorkspaceData(user);
                     return created;
                   }}
-                  onCreatePass={async (input) => {
+                  onAddTeacherManual={async (input) => {
+                    if (!user) return '';
+                    const code = await createTeacherInvite(
+                      user.uid,
+                      {
+                        email: input.email,
+                        name: input.name,
+                        nuptk: input.nuptk,
+                        assignedClassId: input.assignedClassId,
+                        assignedClassName: input.assignedClassName,
+                      },
+                      input.initialQrStatus
+                    );
+                    await loadWorkspaceData(user);
+                    return code;
+                  }}
+                  onAddParentManual={async (input) => {
                     if (!user) return;
-                    await createQrAccessPass(user.uid, input);
+                    await addParentManually(user.uid, input);
+                    await loadWorkspaceData(user);
+                  }}
+                  onApproveTeacherPass={async (pass, targetClass, nuptk) => {
+                    if (!user) return;
+                    await approveTeacherQrPass(user.uid, pass, targetClass, nuptk);
                     await loadWorkspaceData(user);
                   }}
                   onRegeneratePass={async (pass) => {
@@ -1243,6 +1350,11 @@ export default function App() {
                   onDeletePass={async (passId) => {
                     if (!user) return;
                     await deleteQrAccessPass(passId);
+                    await loadWorkspaceData(user);
+                  }}
+                  onEnsureThreeGroups={async () => {
+                    if (!user) return;
+                    await ensureAllThreeLevelGroups(user.uid, isAdmin);
                     await loadWorkspaceData(user);
                   }}
                 />

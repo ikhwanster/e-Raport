@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  BOOTSTRAP_ADMIN_EMAIL,
   CLASS_LEVELS,
   clampNumber,
   countFromDailyMap,
@@ -71,7 +72,16 @@ export async function ensureUserProfile(
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as UserProfile;
+      const existingProfile = snap.data() as UserProfile;
+      // Ensure bootstrap admin is always strictly recorded with role 'admin'
+      if (isAdminUser && existingProfile.role !== 'admin') {
+        await updateDoc(ref, {
+          role: 'admin',
+          updatedAt: serverTimestamp(),
+        });
+        return { ...existingProfile, role: 'admin' };
+      }
+      return existingProfile;
     }
     const cleanEmail = sanitizeString(email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
     const cleanName = sanitizeString(displayName || cleanEmail.split('@')[0], SCHEMA_LIMITS.DISPLAY_NAME_MAX);
@@ -791,8 +801,13 @@ export async function createTeacherInvite(
     nuptk: string;
     assignedClassId: string;
     assignedClassName: string;
-  }
+  },
+  initialQrStatus: 'pending' | 'active' = 'active'
 ): Promise<string> {
+  const cleanEmailInput = input.email.trim().toLowerCase();
+  if (cleanEmailInput === BOOTSTRAP_ADMIN_EMAIL) {
+    throw new Error('Akun Admin utama (ikhwanster@gmail.com) tidak dapat ditambahkan sebagai Guru Kelas.');
+  }
   const code = `GURU_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const path = `teacherInvites/${code}`;
   try {
@@ -801,7 +816,7 @@ export async function createTeacherInvite(
       fetchTeacherInvites(),
     ]);
     const activeTeachersInGroup = existingTeachers.filter(
-      (t) => t.assignedClassId === input.assignedClassId
+      (t) => t.uid !== adminUid && t.assignedClassId === input.assignedClassId
     ).length;
     const pendingInvitesInGroup = allInvites.filter(
       (inv) => !inv.used && inv.assignedClassId === input.assignedClassId
@@ -813,7 +828,7 @@ export async function createTeacherInvite(
       );
     }
 
-    const cleanEmail = sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+    const cleanEmail = sanitizeString(cleanEmailInput, SCHEMA_LIMITS.EMAIL_MAX);
     const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
     const cleanClassId = sanitizeString(input.assignedClassId, SCHEMA_LIMITS.ID_MAX);
     const cleanClassName = sanitizeString(input.assignedClassName, SCHEMA_LIMITS.CLASS_NAME_MAX);
@@ -829,7 +844,7 @@ export async function createTeacherInvite(
       createdByUid: adminUid,
       createdAt: serverTimestamp(),
     });
-    // Automatically generate an authorized teacher QR login pass linked to this invite
+    // Automatically generate teacher QR pass (either immediately active or awaiting admin approval)
     const qrPassId = `qr_inv_${code}`.slice(0, SCHEMA_LIMITS.ID_MAX);
     batch.set(doc(db, 'qrPasses', qrPassId), {
       id: qrPassId,
@@ -842,7 +857,7 @@ export async function createTeacherInvite(
       classId: cleanClassId,
       className: cleanClassName,
       inviteCode: code,
-      status: 'active',
+      status: initialQrStatus,
       createdByUid: adminUid,
       claimedByUid: '',
       createdAt: serverTimestamp(),
@@ -851,7 +866,10 @@ export async function createTeacherInvite(
     await batch.commit();
     return code;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('batas maksimal 3 guru')) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('batas maksimal 3 guru') || error.message.includes('Admin utama'))
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1229,14 +1247,20 @@ export async function createQrAccessPass(
     classId: string;
     className: string;
     inviteCode?: string;
+    initialStatus?: 'pending' | 'active';
   },
   customId?: string
 ): Promise<QrAccessPass> {
+  const cleanEmailInput = input.email.trim().toLowerCase();
+  if (cleanEmailInput === BOOTSTRAP_ADMIN_EMAIL) {
+    throw new Error('Akun Admin utama (ikhwanster@gmail.com) tidak menggunakan kartu QR guru atau orang tua.');
+  }
   const id = customId || makeSafeId(input.targetRole === 'teacher' ? 'qr_tch' : 'qr_par');
   const path = `qrPasses/${id}`;
   try {
-    const cleanEmail = sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+    const cleanEmail = sanitizeString(cleanEmailInput, SCHEMA_LIMITS.EMAIL_MAX);
     const cleanPassCode = generateQrPassCode(input.targetRole);
+    const status = input.initialStatus === 'pending' ? ('pending' as const) : ('active' as const);
     const payload = {
       id,
       passCode: cleanPassCode,
@@ -1248,7 +1272,7 @@ export async function createQrAccessPass(
       classId: sanitizeString(input.classId, SCHEMA_LIMITS.ID_MAX),
       className: sanitizeString(input.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
       inviteCode: sanitizeString(input.inviteCode || '', 40),
-      status: 'active' as const,
+      status,
       createdByUid: creatorUid,
       claimedByUid: '',
     };
@@ -1261,6 +1285,193 @@ export async function createQrAccessPass(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+export async function requestTeacherQrApproval(
+  uid: string,
+  email: string,
+  input: {
+    fullName: string;
+    classId: string;
+    className: string;
+  }
+): Promise<QrAccessPass> {
+  const cleanEmail = sanitizeString(email.trim().toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+  if (!cleanEmail || cleanEmail === BOOTSTRAP_ADMIN_EMAIL) {
+    throw new Error('Akun ini tidak dapat mengajukan permohonan akses guru.');
+  }
+  const id = makeSafeId('qr_req');
+  const path = `qrPasses/${id}`;
+  try {
+    const payload = {
+      id,
+      passCode: generateQrPassCode('teacher'),
+      targetRole: 'teacher' as const,
+      email: cleanEmail,
+      fullName: sanitizeString(input.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Calon Guru',
+      studentId: '',
+      studentName: '',
+      classId: sanitizeString(input.classId, SCHEMA_LIMITS.ID_MAX),
+      className: sanitizeString(input.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+      inviteCode: '',
+      status: 'pending' as const,
+      createdByUid: uid,
+      claimedByUid: '',
+    };
+    await setDoc(doc(db, 'qrPasses', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function approveTeacherQrPass(
+  adminUid: string,
+  pass: QrAccessPass,
+  targetClass: ClassGroup,
+  nuptk = ''
+): Promise<string> {
+  if (pass.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
+    throw new Error('Akun Admin utama tidak dapat diaktifkan sebagai Guru Kelas.');
+  }
+  const path = `qrPasses/${pass.id}`;
+  try {
+    const [existingTeachers, allInvites] = await Promise.all([
+      fetchTeachersList(adminUid, true),
+      fetchTeacherInvites(),
+    ]);
+
+    const existingInvite = pass.inviteCode
+      ? allInvites.find((inv) => inv.code === pass.inviteCode)
+      : allInvites.find(
+          (inv) => !inv.used && inv.email.toLowerCase() === pass.email.toLowerCase()
+        );
+
+    const activeTeachersInGroup = existingTeachers.filter(
+      (t) => t.uid !== adminUid && t.assignedClassId === targetClass.id
+    ).length;
+    const otherPendingInvitesInGroup = allInvites.filter(
+      (inv) =>
+        !inv.used &&
+        inv.assignedClassId === targetClass.id &&
+        (!existingInvite || inv.code !== existingInvite.code)
+    ).length;
+
+    if (activeTeachersInGroup + otherPendingInvitesInGroup >= MAX_TEACHERS_PER_GROUP) {
+      throw new Error(
+        `Kelompok ${targetClass.name} sudah memiliki ${MAX_TEACHERS_PER_GROUP} guru/undangan aktif (batas maksimal 3 guru per kelompok).`
+      );
+    }
+
+    const inviteCode =
+      existingInvite?.code || `GURU_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const cleanClassId = sanitizeString(targetClass.id, SCHEMA_LIMITS.ID_MAX);
+    const cleanClassName = sanitizeString(targetClass.name, SCHEMA_LIMITS.CLASS_NAME_MAX);
+    const batch = writeBatch(db);
+
+    if (!existingInvite) {
+      batch.set(doc(db, 'teacherInvites', inviteCode), {
+        code: inviteCode,
+        email: sanitizeString(pass.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX),
+        name: sanitizeString(pass.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+        nuptk: sanitizeString(nuptk, SCHEMA_LIMITS.NUPTK_MAX),
+        assignedClassId: cleanClassId,
+        assignedClassName: cleanClassName,
+        used: false,
+        createdByUid: adminUid,
+        createdAt: serverTimestamp(),
+      });
+    } else if (existingInvite.assignedClassId !== cleanClassId) {
+      batch.update(doc(db, 'teacherInvites', inviteCode), {
+        assignedClassId: cleanClassId,
+        assignedClassName: cleanClassName,
+      });
+    }
+
+    batch.update(doc(db, 'qrPasses', pass.id), {
+      classId: cleanClassId,
+      className: cleanClassName,
+      inviteCode,
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return inviteCode;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('batas maksimal 3 guru')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addParentManually(
+  creatorUid: string,
+  input: {
+    parentName: string;
+    parentEmail: string;
+    existingStudent?: Student;
+    newStudent?: {
+      classId: string;
+      className: string;
+      fullName: string;
+      nickname: string;
+      ageLabel: string;
+      heightCm: number;
+      weightKg: number;
+    };
+  }
+): Promise<string> {
+  const cleanEmail = sanitizeString(input.parentEmail.trim().toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Masukkan alamat email Google orang tua/wali yang valid.');
+  }
+  if (cleanEmail === BOOTSTRAP_ADMIN_EMAIL) {
+    throw new Error('Akun Admin utama (ikhwanster@gmail.com) tidak dapat ditambahkan sebagai Orang Tua / Wali Murid.');
+  }
+
+  if (input.existingStudent) {
+    return saveStudent(
+      creatorUid,
+      {
+        classId: input.existingStudent.classId,
+        className: input.existingStudent.className,
+        fullName: input.existingStudent.fullName,
+        nickname: input.existingStudent.nickname,
+        ageLabel: input.existingStudent.ageLabel,
+        heightCm: input.existingStudent.heightCm,
+        weightKg: input.existingStudent.weightKg,
+        parentName: sanitizeString(input.parentName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || input.existingStudent.parentName,
+        parentEmail: cleanEmail,
+      },
+      input.existingStudent
+    );
+  }
+
+  if (!input.newStudent) {
+    throw new Error('Pilih siswa yang ditautkan atau lengkapi data anak didik baru.');
+  }
+
+  return saveStudent(creatorUid, {
+    classId: input.newStudent.classId,
+    className: input.newStudent.className,
+    fullName: sanitizeString(input.newStudent.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+    nickname:
+      sanitizeString(input.newStudent.nickname, SCHEMA_LIMITS.NICKNAME_MAX) ||
+      input.newStudent.fullName.trim().split(' ')[0],
+    ageLabel: sanitizeString(input.newStudent.ageLabel, SCHEMA_LIMITS.AGE_LABEL_MAX) || '4 – 5 tahun',
+    heightCm: input.newStudent.heightCm || 110,
+    weightKg: input.newStudent.weightKg || 19,
+    parentName:
+      sanitizeString(input.parentName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) ||
+      `Orang Tua ${input.newStudent.nickname || input.newStudent.fullName}`,
+    parentEmail: cleanEmail,
+  });
 }
 
 export async function syncAutoQrPasses(
@@ -1448,7 +1659,7 @@ export async function claimQrAccessPassByCode(
   email: string,
   rawPassCode: string
 ): Promise<{
-  status: 'claimed' | 'already_claimed' | 'not_found' | 'revoked';
+  status: 'claimed' | 'already_claimed' | 'pending' | 'not_found' | 'revoked';
   pass?: QrAccessPass;
 }> {
   const cleanCode = rawPassCode.trim().toUpperCase();
@@ -1460,6 +1671,9 @@ export async function claimQrAccessPassByCode(
   const matched = passes.find((p) => p.passCode.toUpperCase() === cleanCode);
   if (!matched) {
     return { status: 'not_found' };
+  }
+  if (matched.status === 'pending') {
+    return { status: 'pending', pass: matched };
   }
   if (matched.status === 'revoked') {
     return { status: 'revoked', pass: matched };

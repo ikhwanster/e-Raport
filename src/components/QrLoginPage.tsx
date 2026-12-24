@@ -208,7 +208,7 @@ export function QrLoginPage({
                       1.
                     </span>
                     <span>
-                      Pindai <strong>kode QR</strong> di samping menggunakan kamera ponsel untuk membuka tautan portal, atau siapkan <strong>kartu QR otorisasi</strong> dari Admin.
+                      Pindai <strong>kode QR</strong> di samping atau buka tautan kartu QR aktif yang telah <strong>disetujui Admin</strong> (khusus guru dapat login dari browser masing-masing).
                     </span>
                   </li>
                   <li className="flex items-start gap-3">
@@ -224,7 +224,7 @@ export function QrLoginPage({
                       3.
                     </span>
                     <span>
-                      Klik <strong>Masuk dengan Akun Google</strong> menggunakan email terdaftar untuk membuka hak akses Guru Kelas, Admin, atau Orang Tua.
+                      Klik <strong>Masuk dengan Akun Google</strong> menggunakan email terdaftar. Jika guru belum disetujui Admin, ajukan persetujuan langsung setelah masuk.
                     </span>
                   </li>
                 </ol>
@@ -393,9 +393,9 @@ export function QrLoginPage({
             {/* Quiet Bottom Capability Strip inside Login Card */}
             <div className="px-6 sm:px-10 py-4 bg-slate-50 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-600">
               <div>
-                <strong className="text-slate-900">QR Otomatis Admin</strong>
+                <strong className="text-slate-900">Persetujuan & QR Admin</strong>
                 <span className="block text-slate-500 mt-0.5">
-                  Dibuat otomatis saat guru atau orang tua diotorisasi.
+                  QR login guru aktif setelah mendapat persetujuan Admin.
                 </span>
               </div>
               <div>

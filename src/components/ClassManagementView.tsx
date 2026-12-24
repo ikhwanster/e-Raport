@@ -607,7 +607,7 @@ export function ClassManagementView({
             {createdCode && (
               <p className="mt-3 text-xs font-medium text-emerald-700 inline-flex items-center gap-1.5">
                 <Check className="w-4 h-4 shrink-0" />
-                Kode aktivasi guru dibuat: <span className="font-mono font-bold">{createdCode}</span> (Guru cukup login menggunakan email Google tersebut).
+                Guru disetujui & kode aktivasi dibuat: <span className="font-mono font-bold">{createdCode}</span>. Kartu QR aktif otomatis tersedia pada menu <strong>Akses & QR Login</strong> untuk login di browser guru.
               </p>
             )}
 

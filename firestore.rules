@@ -367,7 +367,7 @@ service cloud.firestore {
         && isValidId(data.classId)
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 80
         && data.inviteCode is string && data.inviteCode.size() <= 40
-        && data.status in ['active', 'claimed', 'revoked']
+        && data.status in ['pending', 'active', 'claimed', 'revoked']
         && isValidId(data.createdByUid)
         && data.claimedByUid is string && data.claimedByUid.size() <= 128
         && data.createdAt is timestamp
@@ -392,7 +392,11 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email
-        && (incoming().role == 'parent' || (isAdmin() && incoming().role in ['admin', 'teacher', 'parent']))
+        && (
+          (request.auth.token.email == 'ikhwanster@gmail.com' && incoming().role == 'admin') ||
+          (request.auth.token.email != 'ikhwanster@gmail.com' && incoming().role == 'parent') ||
+          (isAdmin() && request.auth.token.email != 'ikhwanster@gmail.com' && incoming().role in ['admin', 'teacher', 'parent'])
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -402,7 +406,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']) && (existing().email != 'ikhwanster@gmail.com' || incoming().role == 'admin')) ||
           (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -417,9 +421,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          (isAdmin() && request.auth.token.email != 'ikhwanster@gmail.com') ||
           (
             isOwner(teacherId)
+            && request.auth.token.email != 'ikhwanster@gmail.com'
             && isValidId(incoming().inviteCode)
             && get(/databases/$(database)/documents/teacherInvites/$(incoming().inviteCode)).data.email == request.auth.token.email
             && get(/databases/$(database)/documents/teacherInvites/$(incoming().inviteCode)).data.assignedClassId == incoming().assignedClassId
@@ -772,16 +777,26 @@ service cloud.firestore {
         && isValidQrPass(incoming())
         && incoming().id == passId
         && incoming().createdByUid == request.auth.uid
-        && incoming().status == 'active'
         && incoming().claimedByUid == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          (isAdmin() && incoming().status in ['pending', 'active']) ||
           (
             isTeacher()
+            && incoming().status == 'active'
             && incoming().targetRole == 'parent'
             && isAssignedGroupTeacher(incoming().classId)
+          ) ||
+          (
+            isVerified()
+            && request.auth.token.email != 'ikhwanster@gmail.com'
+            && incoming().targetRole == 'teacher'
+            && incoming().status == 'pending'
+            && incoming().email == request.auth.token.email
+            && incoming().studentId == ''
+            && incoming().studentName == ''
+            && incoming().inviteCode == ''
           )
         );
       allow update: if isValidId(passId)

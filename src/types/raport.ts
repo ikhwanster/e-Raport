@@ -7,7 +7,9 @@ export type NotificationType = 'assessment_new' | 'report_published' | 'parent_r
 export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
 export type LearningNoteCategory = 'agama' | 'jati_diri' | 'literasi_stem';
 export type QrPassRole = 'teacher' | 'parent';
-export type QrPassStatus = 'active' | 'claimed' | 'revoked';
+export type QrPassStatus = 'pending' | 'active' | 'claimed' | 'revoked';
+
+export const BOOTSTRAP_ADMIN_EMAIL = 'ikhwanster@gmail.com';
 
 export const SCHOOL_IDENTITY = {
   name: 'BKB PAUD Pelangi Bangsa',
@@ -509,6 +511,11 @@ export const QR_PASS_STATUS_META: Record<
   QrPassStatus,
   { label: string; color: string; description: string }
 > = {
+  pending: {
+    label: 'Menunggu Persetujuan Admin',
+    color: '#D97706',
+    description: 'Menunggu persetujuan Admin sebelum kode QR diaktifkan.',
+  },
   active: {
     label: 'Aktif · Siap Dipindai',
     color: '#059669',
@@ -520,7 +527,7 @@ export const QR_PASS_STATUS_META: Record<
     description: 'Kode QR sudah digunakan oleh pemilik email terdaftar.',
   },
   revoked: {
-    label: 'Dicabut',
+    label: 'Dicabut / Ditolak',
     color: '#DC2626',
     description: 'Kode QR dinonaktifkan dan tidak dapat dipakai lagi.',
   },
