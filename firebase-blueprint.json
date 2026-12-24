@@ -968,6 +968,105 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QrAccessPass": {
+      "title": "QrAccessPass",
+      "description": "Kartu kode QR otorisasi masuk portal yang dibuat otomatis oleh admin/guru untuk guru kelas dan orang tua siswa terdaftar.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "passCode": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "targetRole": {
+          "type": "string",
+          "enum": ["teacher", "parent"]
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "claimed", "revoked"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimedByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "passCode",
+        "targetRole",
+        "email",
+        "fullName",
+        "studentId",
+        "studentName",
+        "classId",
+        "className",
+        "inviteCode",
+        "status",
+        "createdByUid",
+        "claimedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1010,6 +1109,10 @@
     "/dailyNotes/{noteId}": {
       "schema": { "$ref": "#/entities/DailyLearningNote" },
       "description": "Catatan harian proses belajar siswa per tanggal berdasarkan kategori nilai sebagai acuan pengisian raport."
+    },
+    "/qrPasses/{passId}": {
+      "schema": { "$ref": "#/entities/QrAccessPass" },
+      "description": "Kartu kode QR login dan otorisasi otomatis bagi guru kelas serta orang tua siswa terdaftar."
     }
   }
 }

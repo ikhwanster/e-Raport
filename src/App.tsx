@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -24,6 +24,7 @@ import {
   Menu,
   NotebookPen,
   Plus,
+  QrCode,
   Sparkles,
   TrendingUp,
   Users,
@@ -32,8 +33,11 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './lib/firebase';
 import {
   addAssessmentWithNotification,
+  claimQrAccessPassByCode,
   claimTeacherInvite,
+  createQrAccessPass,
   createTeacherInvite,
+  deleteQrAccessPass,
   ensureAllThreeLevelGroups,
   ensureUserProfile,
   fetchAssessmentsForParent,
@@ -44,6 +48,8 @@ import {
   fetchDailyNotesForParent,
   fetchDailyNotesForTeacher,
   fetchPublishedReportsForParent,
+  fetchQrPassesForAdmin,
+  fetchQrPassesForTeacher,
   fetchReportsForTeacher,
   fetchStudentsForParent,
   fetchStudentsForTeacher,
@@ -51,10 +57,12 @@ import {
   fetchTeacherProfile,
   fetchTeachersList,
   markNotificationRead,
+  regenerateQrAccessPass,
   removeAssessmentPoint,
   removeClassGroup,
   removeDailyLearningNote,
   removeStudent,
+  revokeQrAccessPass,
   saveClassGroup,
   saveDailyClassAttendance,
   saveDailyLearningNote,
@@ -62,6 +70,7 @@ import {
   saveReportCard,
   saveStudent,
   submitParentReflection,
+  syncAutoQrPasses,
   updateTeacherAssignment,
 } from './lib/firestoreService';
 import { seedReferenceYumnaData } from './lib/seedReferenceData';
@@ -69,12 +78,14 @@ import { exportReportCardPdf } from './lib/raportPdf';
 import {
   LEVEL_META,
   SCHOOL_IDENTITY,
+  extractQrCodeFromText,
   scoreToLevel,
   type AssessmentPoint,
   type AttendanceRecord,
   type ClassGroup,
   type DailyLearningNote,
   type NotificationItem,
+  type QrAccessPass,
   type ReportCard,
   type Student,
   type TeacherInvite,
@@ -89,8 +100,10 @@ import { NotificationPanel } from './components/NotificationPanel';
 import { AssessmentModal } from './components/AssessmentModal';
 import { AttendanceRecapView } from './components/AttendanceRecapView';
 import { DailyNotesView } from './components/DailyNotesView';
+import { QrLoginPage } from './components/QrLoginPage';
+import { QrAccessAdminView } from './components/QrAccessAdminView';
 
-type NavTab = 'overview' | 'notes' | 'report' | 'attendance' | 'classes' | 'notifications';
+type NavTab = 'overview' | 'notes' | 'report' | 'attendance' | 'classes' | 'qr' | 'notifications';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'ikhwanster@gmail.com';
 
@@ -112,6 +125,20 @@ export default function App() {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [dailyNotes, setDailyNotes] = useState<DailyLearningNote[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [qrPasses, setQrPasses] = useState<QrAccessPass[]>([]);
+
+  const [pendingQrCode, setPendingQrCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('qr') || '';
+    const extracted = extractQrCodeFromText(raw);
+    return extracted.length >= 8 ? extracted : '';
+  });
+  const pendingQrCodeRef = useRef<string>(pendingQrCode);
+  const [qrBannerMessage, setQrBannerMessage] = useState<{
+    tone: 'success' | 'warning';
+    text: string;
+  } | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -132,6 +159,23 @@ export default function App() {
   const isAdmin = Boolean(user && user.emailVerified && userEmail === BOOTSTRAP_ADMIN_EMAIL);
   const isTeacherAccount = Boolean(isAdmin || teacherProfile);
   const isTeacherMode = isTeacherAccount && !viewAsParent;
+
+  useEffect(() => {
+    pendingQrCodeRef.current = pendingQrCode;
+  }, [pendingQrCode]);
+
+  // Clear QR/portal query parameters from the address bar once captured in memory
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('qr') || url.searchParams.has('portal') || url.searchParams.has('sid')) {
+      url.searchParams.delete('qr');
+      url.searchParams.delete('portal');
+      url.searchParams.delete('sid');
+      const next = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', next);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -155,6 +199,46 @@ export default function App() {
         adminFlag
       );
 
+      // Verify and redeem pending QR login pass if present
+      const codeToVerify = pendingQrCodeRef.current;
+      if (codeToVerify) {
+        pendingQrCodeRef.current = '';
+        setPendingQrCode('');
+        try {
+          const qrResult = await claimQrAccessPassByCode(currentUser.uid, email, codeToVerify);
+          if (qrResult.status === 'claimed') {
+            const roleLabel =
+              qrResult.pass?.targetRole === 'teacher' ? 'Guru Kelas' : 'Orang Tua / Wali Murid';
+            setQrBannerMessage({
+              tone: 'success',
+              text: `Kartu QR terverifikasi (${qrResult.pass?.passCode}). Akun Google Anda telah cocok sebagai ${roleLabel}${
+                qrResult.pass?.className ? ` · Kelompok ${qrResult.pass.className}` : ''
+              }.`,
+            });
+          } else if (qrResult.status === 'already_claimed') {
+            setQrBannerMessage({
+              tone: 'success',
+              text: `Kartu QR (${qrResult.pass?.passCode}) sudah terverifikasi sebelumnya untuk akun Google ini.`,
+            });
+          } else if (qrResult.status === 'revoked') {
+            setQrBannerMessage({
+              tone: 'warning',
+              text: `Kartu QR (${qrResult.pass?.passCode || codeToVerify}) telah dicabut oleh Admin. Silakan minta kartu QR baru.`,
+            });
+          } else {
+            setQrBannerMessage({
+              tone: 'warning',
+              text: `Kode QR (${codeToVerify}) tidak cocok dengan email Google ${email}. Pastikan Anda masuk menggunakan email yang didaftarkan oleh Admin.`,
+            });
+          }
+        } catch {
+          setQrBannerMessage({
+            tone: 'warning',
+            text: `Gagal memverifikasi kode QR (${codeToVerify}). Silakan coba kembali atau hubungi Admin.`,
+          });
+        }
+      }
+
       const tProfile = await fetchTeacherProfile(currentUser.uid);
       setTeacherProfile(tProfile);
 
@@ -169,19 +253,25 @@ export default function App() {
       if (adminFlag) {
         const allInvites = await fetchTeacherInvites();
         setAdminInvites(allInvites);
+      } else {
+        setAdminInvites([]);
       }
 
       if (isTeacher) {
         const assignedId = tProfile?.assignedClassId || '';
-        const [clsList, stuList, assList, repList, tList, attList, notesList] = await Promise.all([
-          fetchClasses(adminFlag),
-          fetchStudentsForTeacher(currentUser.uid, adminFlag, assignedId),
-          fetchAssessmentsForTeacher(currentUser.uid, adminFlag, assignedId),
-          fetchReportsForTeacher(currentUser.uid, adminFlag, assignedId),
-          fetchTeachersList(currentUser.uid, adminFlag, assignedId),
-          fetchAttendanceForTeacher(currentUser.uid, adminFlag, assignedId),
-          fetchDailyNotesForTeacher(currentUser.uid, adminFlag, assignedId),
-        ]);
+        const [clsList, stuList, assList, repList, tList, attList, notesList, qrList] =
+          await Promise.all([
+            fetchClasses(adminFlag),
+            fetchStudentsForTeacher(currentUser.uid, adminFlag, assignedId),
+            fetchAssessmentsForTeacher(currentUser.uid, adminFlag, assignedId),
+            fetchReportsForTeacher(currentUser.uid, adminFlag, assignedId),
+            fetchTeachersList(currentUser.uid, adminFlag, assignedId),
+            fetchAttendanceForTeacher(currentUser.uid, adminFlag, assignedId),
+            fetchDailyNotesForTeacher(currentUser.uid, adminFlag, assignedId),
+            adminFlag
+              ? fetchQrPassesForAdmin()
+              : fetchQrPassesForTeacher(currentUser.uid, assignedId),
+          ]);
         setClasses(clsList);
         setStudents(stuList);
         setAssessments(assList);
@@ -189,6 +279,7 @@ export default function App() {
         setTeachersList(tList);
         setAttendanceRecords(attList);
         setDailyNotes(notesList);
+        setQrPasses(qrList);
       } else {
         const [stuList, assList, repList, attList, notesList] = await Promise.all([
           fetchStudentsForParent(email, currentUser.uid),
@@ -204,6 +295,7 @@ export default function App() {
         setTeachersList([]);
         setAttendanceRecords(attList);
         setDailyNotes(notesList);
+        setQrPasses([]);
       }
     } catch (error) {
       setWorkspaceError(
@@ -223,6 +315,7 @@ export default function App() {
       setAttendanceRecords([]);
       setDailyNotes([]);
       setNotifications([]);
+      setQrPasses([]);
       setTeacherProfile(null);
       return;
     }
@@ -289,6 +382,9 @@ export default function App() {
     await signOut(auth);
     setViewAsParent(false);
     setActiveTab('overview');
+    setQrBannerMessage(null);
+    setPendingQrCode('');
+    pendingQrCodeRef.current = '';
   };
 
   const handleClaimTeacherInvite = async (invite: TeacherInvite) => {
@@ -356,170 +452,19 @@ export default function App() {
     );
   }
 
-  // Signed-out Landing & Login Page
+  // Signed-out WhatsApp Web–style QR Login Page
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              BKB PAUD Pelangi Bangsa
-            </span>
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-              <a href="#fitur" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-                Fitur Utama
-              </a>
-              <a href="#elemen" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-                Capaian PAUD
-              </a>
-              <a href="#akses" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-                Portal Akses
-              </a>
-            </nav>
-            <button
-              type="button"
-              onClick={handleLogin}
-              disabled={signingIn}
-              className="px-4 py-2 text-xs font-medium text-white bg-violet-700 hover:bg-violet-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              {signingIn ? 'Menghubungkan...' : 'Masuk Portal'}
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1">
-          <section className="max-w-6xl mx-auto px-6 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-            <div className="lg:col-span-7 flex flex-col justify-center">
-              <p className="text-xs font-medium text-violet-700 mb-3">
-                {SCHOOL_IDENTITY.fullTitle} · NPSN {SCHOOL_IDENTITY.npsn} · Akreditasi {SCHOOL_IDENTITY.accreditation}
-              </p>
-              <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold text-slate-900 tracking-tight leading-[1.15] text-balance">
-                Raport Digital & Grafik Perkembangan Anak Didik
-              </h1>
-              <p className="mt-5 text-base text-slate-600 leading-relaxed max-w-xl">
-                Platform terpadu bagi guru kelas dan orang tua murid BKB PAUD Pelangi Bangsa untuk mencatat capaian pembelajaran, memantau grafik perkembangan belajar dari waktu ke waktu, menerima notifikasi nilai terbaru, dan mengunduh raport resmi berformat PDF.
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={handleLogin}
-                  disabled={signingIn}
-                  className="inline-flex items-center gap-3 px-6 py-3 text-sm font-semibold text-white bg-violet-700 hover:bg-violet-800 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <GraduationCap className="w-4 h-4" />
-                  {signingIn ? 'Menghubungkan Akun Google...' : 'Masuk dengan Akun Google'}
-                </button>
-                <span className="text-xs text-slate-500">
-                  Akses otomatis menyesuaikan peran Guru Kelas atau Orang Tua Murid
-                </span>
-              </div>
-
-              {authError && (
-                <p className="mt-4 text-sm text-rose-600 font-medium">{authError}</p>
-              )}
-            </div>
-
-            {/* Preview Card */}
-            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
-              <div className="flex items-center gap-4 pb-5 border-b border-slate-100">
-                <SchoolEmblem size={56} />
-                <div>
-                  <h2 className="font-display text-base font-bold text-slate-900">
-                    Laporan Perkembangan Anak Didik
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Kurikulum Merdeka PAUD · Format Resmi Sekolah
-                  </p>
-                </div>
-              </div>
-
-              <div className="py-5 space-y-4">
-                {[
-                  {
-                    index: '01',
-                    title: 'Nilai Agama dan Budi Pekerti',
-                    desc: 'Pembiasaan doa harian, wudhu, kebersihan diri, dan sikap menghargai sesama.',
-                  },
-                  {
-                    index: '02',
-                    title: 'Jati Diri',
-                    desc: 'Pengelolaan emosi, kesepakatan kelas, motorik kasar, serta motorik halus.',
-                  },
-                  {
-                    index: '03',
-                    title: 'Dasar Literasi, Matematika, Sains & Seni',
-                    desc: 'Pramembaca, pramatematika, eksperimen sederhana, teknologi, dan karya seni.',
-                  },
-                ].map((item) => (
-                  <div key={item.index} className="flex items-start gap-3">
-                    <span className="font-mono text-xs font-semibold text-violet-700 mt-0.5">
-                      {item.index}.
-                    </span>
-                    <div>
-                      <p className="font-display text-sm font-semibold text-slate-900">
-                        {item.title}
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5">{item.desc}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                <span>Refleksi Guru & Orang Tua</span>
-                <span aria-hidden="true">·</span>
-                <span>Ekspor PDF A4 4 Halaman</span>
-              </div>
-            </div>
-          </section>
-
-          <section id="fitur" className="max-w-6xl mx-auto px-6 pb-16">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 bg-white border border-slate-200 rounded-xl p-6">
-              <div>
-                <TrendingUp className="w-5 h-5 text-violet-700 mb-2.5" />
-                <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Grafik Perkembangan
-                </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Visualisasi capaian BB, MB, BSH, hingga BSB serta tinggi & berat badan per periode.
-                </p>
-              </div>
-              <div>
-                <Bell className="w-5 h-5 text-emerald-600 mb-2.5" />
-                <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Notifikasi Real-Time
-                </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Orang tua langsung menerima pemberitahuan saat nilai baru atau raport diterbitkan.
-                </p>
-              </div>
-              <div>
-                <FileText className="w-5 h-5 text-sky-600 mb-2.5" />
-                <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Ekspor PDF Resmi
-                </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Cetak raport 4 halaman lengkap dengan kop surat, absensi, dan tanda tangan resmi.
-                </p>
-              </div>
-              <div>
-                <Users className="w-5 h-5 text-amber-600 mb-2.5" />
-                <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Manajemen Kelas
-                </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Kelola kelompok belajar, profil siswa, tautan email wali, dan rekap perkembangan kelas.
-                </p>
-              </div>
-            </div>
-          </section>
-        </main>
-
-        <footer className="border-t border-slate-200 bg-white px-6 py-4 text-center text-xs text-slate-500">
-          {SCHOOL_IDENTITY.fullTitle} · {SCHOOL_IDENTITY.addressLine1}, {SCHOOL_IDENTITY.addressLine2}
-        </footer>
-      </div>
+      <QrLoginPage
+        signingIn={signingIn}
+        authError={authError}
+        pendingQrCode={pendingQrCode}
+        onSetPendingQrCode={(code) => {
+          setPendingQrCode(code);
+          pendingQrCodeRef.current = code;
+        }}
+        onGoogleSignIn={handleLogin}
+      />
     );
   }
 
@@ -530,12 +475,13 @@ export default function App() {
     { id: 'report', label: 'Raport Resmi & PDF', icon: BookOpen },
     { id: 'attendance', label: isTeacherMode ? 'Absensi Bulanan' : 'Kehadiran Anak', icon: CalendarCheck },
     { id: 'classes', label: 'Manajemen Kelas', icon: Users, teacherOnly: true },
+    { id: 'qr', label: 'Akses & QR Login', icon: QrCode, teacherOnly: true },
     { id: 'notifications', label: 'Notifikasi Nilai', icon: Bell, badge: unreadCount },
   ];
 
   const visibleNavItems = navItems.filter((item) => !item.teacherOnly || isTeacherMode);
   const currentTab: NavTab =
-    activeTab === 'classes' && !isTeacherMode ? 'overview' : activeTab;
+    (activeTab === 'classes' || activeTab === 'qr') && !isTeacherMode ? 'overview' : activeTab;
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -698,7 +644,7 @@ export default function App() {
             </span>
           </div>
 
-          <div className="hidden md:flex items-center gap-5 text-xs font-medium text-slate-600">
+          <div className="hidden xl:flex items-center gap-4 text-xs font-medium text-slate-600">
             <button
               type="button"
               onClick={() => setActiveTab('overview')}
@@ -734,6 +680,15 @@ export default function App() {
                 className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${currentTab === 'classes' ? 'text-violet-700 font-semibold' : ''}`}
               >
                 Kelas
+              </button>
+            )}
+            {isTeacherMode && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('qr')}
+                className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${currentTab === 'qr' ? 'text-violet-700 font-semibold' : ''}`}
+              >
+                Akses QR
               </button>
             )}
             <button
@@ -776,6 +731,25 @@ export default function App() {
                 type="button"
                 onClick={() => setWorkspaceError(null)}
                 className="text-xs font-semibold text-rose-700 hover:text-rose-900 whitespace-nowrap shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          {qrBannerMessage && (
+            <div
+              className={`border rounded-xl px-5 py-3.5 flex items-start justify-between gap-4 text-sm ${
+                qrBannerMessage.tone === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+              }`}
+            >
+              <span>{qrBannerMessage.text}</span>
+              <button
+                type="button"
+                onClick={() => setQrBannerMessage(null)}
+                className="text-xs font-semibold opacity-80 hover:opacity-100 whitespace-nowrap shrink-0"
               >
                 Tutup
               </button>
@@ -879,7 +853,7 @@ export default function App() {
               <div className="h-32 bg-white border border-slate-200 rounded-xl animate-pulse" />
               <div className="h-72 bg-white border border-slate-200 rounded-xl animate-pulse" />
             </div>
-          ) : students.length === 0 && currentTab !== 'classes' ? (
+          ) : students.length === 0 && currentTab !== 'classes' && currentTab !== 'qr' ? (
             /* Empty State for New Teacher or Unlinked Parent */
             <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-12 text-center max-w-2xl mx-auto">
               <div className="mx-auto w-14 h-14 flex items-center justify-center mb-4">
@@ -1226,6 +1200,49 @@ export default function App() {
                   onReassignTeacher={async (teacherUid, nextClassId, nextClassName) => {
                     if (!user) return;
                     await updateTeacherAssignment(teacherUid, nextClassId, nextClassName);
+                    await loadWorkspaceData(user);
+                  }}
+                />
+              )}
+
+              {currentTab === 'qr' && isTeacherMode && (
+                <QrAccessAdminView
+                  qrPasses={qrPasses}
+                  classes={classes}
+                  students={students}
+                  teacherInvites={adminInvites}
+                  isAdmin={isAdmin}
+                  assignedClassId={teacherProfile?.assignedClassId}
+                  onSyncAutoPasses={async () => {
+                    if (!user) return 0;
+                    const created = await syncAutoQrPasses(
+                      user.uid,
+                      isAdmin,
+                      qrPasses,
+                      adminInvites,
+                      students
+                    );
+                    await loadWorkspaceData(user);
+                    return created;
+                  }}
+                  onCreatePass={async (input) => {
+                    if (!user) return;
+                    await createQrAccessPass(user.uid, input);
+                    await loadWorkspaceData(user);
+                  }}
+                  onRegeneratePass={async (pass) => {
+                    if (!user) return;
+                    await regenerateQrAccessPass(user.uid, pass);
+                    await loadWorkspaceData(user);
+                  }}
+                  onRevokePass={async (passId) => {
+                    if (!user) return;
+                    await revokeQrAccessPass(passId);
+                    await loadWorkspaceData(user);
+                  }}
+                  onDeletePass={async (passId) => {
+                    if (!user) return;
+                    await deleteQrAccessPass(passId);
                     await loadWorkspaceData(user);
                   }}
                 />

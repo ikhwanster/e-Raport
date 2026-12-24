@@ -17,6 +17,7 @@ import {
   CLASS_LEVELS,
   clampNumber,
   countFromDailyMap,
+  generateQrPassCode,
   makeSafeId,
   MAX_TEACHERS_PER_GROUP,
   parseDailyLog,
@@ -33,6 +34,8 @@ import {
   type DevelopmentalLevel,
   type LearningNoteCategory,
   type NotificationItem,
+  type QrAccessPass,
+  type QrPassRole,
   type ReportCard,
   type Student,
   type TeacherInvite,
@@ -340,6 +343,70 @@ export async function saveStudent(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    }
+
+    // Automatically generate or update parent QR access pass when a valid parentEmail is provided
+    if (cleanEmail && cleanEmail.includes('@') && cleanEmail.length >= 3) {
+      const safeStuId = id.replace(/[^a-zA-Z0-9_-]/g, '');
+      const qrPassId = `qr_par_${safeStuId}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+      const qrRef = doc(db, 'qrPasses', qrPassId);
+      try {
+        const existingQr = await getDoc(qrRef);
+        const isEmailChanged = existingStudent && existingStudent.parentEmail !== cleanEmail;
+        if (!existingQr.exists()) {
+          await setDoc(qrRef, {
+            id: qrPassId,
+            passCode: generateQrPassCode('parent'),
+            targetRole: 'parent',
+            email: cleanEmail,
+            fullName: cleanData.parentName,
+            studentId: id,
+            studentName: cleanData.fullName,
+            classId: cleanData.classId,
+            className: cleanData.className,
+            inviteCode: '',
+            status: 'active',
+            createdByUid: uid,
+            claimedByUid: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (isEmailChanged) {
+          // Revoke the previous parent's QR pass and issue a fresh one with a new ID
+          const prevData = existingQr.data() as QrAccessPass;
+          if (prevData.status !== 'revoked') {
+            await updateDoc(qrRef, { status: 'revoked', updatedAt: serverTimestamp() });
+          }
+          const replacementId = makeSafeId('qr_par');
+          await setDoc(doc(db, 'qrPasses', replacementId), {
+            id: replacementId,
+            passCode: generateQrPassCode('parent'),
+            targetRole: 'parent',
+            email: cleanEmail,
+            fullName: cleanData.parentName,
+            studentId: id,
+            studentName: cleanData.fullName,
+            classId: cleanData.classId,
+            className: cleanData.className,
+            inviteCode: '',
+            status: 'active',
+            createdByUid: uid,
+            claimedByUid: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(qrRef, {
+            fullName: cleanData.parentName,
+            studentName: cleanData.fullName,
+            classId: cleanData.classId,
+            className: cleanData.className,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Keep student creation resilient even if secondary QR sync encounters an existing immutable doc
+      }
     }
     return id;
   } catch (error) {
@@ -748,17 +815,40 @@ export async function createTeacherInvite(
 
     const cleanEmail = sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
     const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
-    await setDoc(doc(db, 'teacherInvites', code), {
+    const cleanClassId = sanitizeString(input.assignedClassId, SCHEMA_LIMITS.ID_MAX);
+    const cleanClassName = sanitizeString(input.assignedClassName, SCHEMA_LIMITS.CLASS_NAME_MAX);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'teacherInvites', code), {
       code,
       email: cleanEmail,
       name: cleanName,
       nuptk: sanitizeString(input.nuptk, SCHEMA_LIMITS.NUPTK_MAX),
-      assignedClassId: sanitizeString(input.assignedClassId, SCHEMA_LIMITS.ID_MAX),
-      assignedClassName: sanitizeString(input.assignedClassName, SCHEMA_LIMITS.CLASS_NAME_MAX),
+      assignedClassId: cleanClassId,
+      assignedClassName: cleanClassName,
       used: false,
       createdByUid: adminUid,
       createdAt: serverTimestamp(),
     });
+    // Automatically generate an authorized teacher QR login pass linked to this invite
+    const qrPassId = `qr_inv_${code}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+    batch.set(doc(db, 'qrPasses', qrPassId), {
+      id: qrPassId,
+      passCode: generateQrPassCode('teacher'),
+      targetRole: 'teacher',
+      email: cleanEmail,
+      fullName: cleanName,
+      studentId: '',
+      studentName: '',
+      classId: cleanClassId,
+      className: cleanClassName,
+      inviteCode: code,
+      status: 'active',
+      createdByUid: adminUid,
+      claimedByUid: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
     return code;
   } catch (error) {
     if (error instanceof Error && error.message.includes('batas maksimal 3 guru')) {
@@ -1083,4 +1173,312 @@ export async function removeDailyLearningNote(noteId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function fetchQrPassesForAdmin(): Promise<QrAccessPass[]> {
+  const path = 'qrPasses';
+  try {
+    const q = query(collection(db, path), limit(250));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as QrAccessPass)
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchQrPassesForTeacher(
+  uid: string,
+  assignedClassId?: string
+): Promise<QrAccessPass[]> {
+  const path = 'qrPasses';
+  try {
+    const q = assignedClassId
+      ? query(collection(db, path), where('classId', '==', assignedClassId), limit(150))
+      : query(collection(db, path), where('createdByUid', '==', uid), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as QrAccessPass)
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchQrPassesForEmail(email: string): Promise<QrAccessPass[]> {
+  const path = 'qrPasses';
+  try {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return [];
+    const q = query(collection(db, path), where('email', '==', cleanEmail), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as QrAccessPass);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createQrAccessPass(
+  creatorUid: string,
+  input: {
+    targetRole: QrPassRole;
+    email: string;
+    fullName: string;
+    studentId?: string;
+    studentName?: string;
+    classId: string;
+    className: string;
+    inviteCode?: string;
+  },
+  customId?: string
+): Promise<QrAccessPass> {
+  const id = customId || makeSafeId(input.targetRole === 'teacher' ? 'qr_tch' : 'qr_par');
+  const path = `qrPasses/${id}`;
+  try {
+    const cleanEmail = sanitizeString(input.email.toLowerCase(), SCHEMA_LIMITS.EMAIL_MAX);
+    const cleanPassCode = generateQrPassCode(input.targetRole);
+    const payload = {
+      id,
+      passCode: cleanPassCode,
+      targetRole: input.targetRole,
+      email: cleanEmail,
+      fullName: sanitizeString(input.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Pengguna',
+      studentId: sanitizeString(input.studentId || '', SCHEMA_LIMITS.ID_MAX),
+      studentName: sanitizeString(input.studentName || '', SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+      classId: sanitizeString(input.classId, SCHEMA_LIMITS.ID_MAX),
+      className: sanitizeString(input.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+      inviteCode: sanitizeString(input.inviteCode || '', 40),
+      status: 'active' as const,
+      createdByUid: creatorUid,
+      claimedByUid: '',
+    };
+    await setDoc(doc(db, 'qrPasses', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncAutoQrPasses(
+  creatorUid: string,
+  isAdminUser: boolean,
+  existingPasses: QrAccessPass[],
+  invites: TeacherInvite[],
+  students: Student[]
+): Promise<number> {
+  let createdCount = 0;
+  let currentPath = 'qrPasses';
+  try {
+    const activePassKeys = new Set(
+      existingPasses
+        .filter((p) => p.status !== 'revoked')
+        .map((p) => `${p.targetRole}:${p.email.toLowerCase()}:${p.studentId || p.inviteCode || p.classId}`)
+    );
+
+    const pendingItems: Array<{
+      id: string;
+      targetRole: QrPassRole;
+      email: string;
+      fullName: string;
+      studentId: string;
+      studentName: string;
+      classId: string;
+      className: string;
+      inviteCode: string;
+    }> = [];
+
+    if (isAdminUser) {
+      for (const inv of invites) {
+        const cleanEmail = inv.email.trim().toLowerCase();
+        if (!cleanEmail || !cleanEmail.includes('@') || !inv.assignedClassId) continue;
+        const key = `teacher:${cleanEmail}:${inv.code}`;
+        const hasAnyForEmail = existingPasses.some(
+          (p) =>
+            p.targetRole === 'teacher' &&
+            p.email.toLowerCase() === cleanEmail &&
+            p.status !== 'revoked'
+        );
+        if (!activePassKeys.has(key) && !hasAnyForEmail) {
+          const safeCode = inv.code.replace(/[^a-zA-Z0-9_-]/g, '');
+          const candidateId = `qr_inv_${safeCode}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+          const idTaken = existingPasses.some((p) => p.id === candidateId);
+          pendingItems.push({
+            id: idTaken ? makeSafeId('qr_tch') : candidateId,
+            targetRole: 'teacher',
+            email: cleanEmail,
+            fullName: inv.name,
+            studentId: '',
+            studentName: '',
+            classId: inv.assignedClassId,
+            className: inv.assignedClassName || 'Kelompok',
+            inviteCode: inv.code,
+          });
+          activePassKeys.add(key);
+        }
+      }
+    }
+
+    for (const stu of students) {
+      const cleanEmail = stu.parentEmail.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@') || !stu.classId) continue;
+      const key = `parent:${cleanEmail}:${stu.id}`;
+      if (!activePassKeys.has(key)) {
+        const safeStuId = stu.id.replace(/[^a-zA-Z0-9_-]/g, '');
+        const candidateId = `qr_par_${safeStuId}`.slice(0, SCHEMA_LIMITS.ID_MAX);
+        const idTaken = existingPasses.some((p) => p.id === candidateId);
+        pendingItems.push({
+          id: idTaken ? makeSafeId('qr_par') : candidateId,
+          targetRole: 'parent',
+          email: cleanEmail,
+          fullName: stu.parentName || `Orang Tua ${stu.nickname}`,
+          studentId: stu.id,
+          studentName: stu.fullName,
+          classId: stu.classId,
+          className: stu.className,
+          inviteCode: '',
+        });
+        activePassKeys.add(key);
+      }
+    }
+
+    if (pendingItems.length === 0) return 0;
+
+    // Commit in safe chunks of up to 40 docs per batch
+    for (let i = 0; i < pendingItems.length; i += 40) {
+      const chunk = pendingItems.slice(i, i + 40);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        currentPath = `qrPasses/${item.id}`;
+        batch.set(doc(db, 'qrPasses', item.id), {
+          id: item.id,
+          passCode: generateQrPassCode(item.targetRole),
+          targetRole: item.targetRole,
+          email: sanitizeString(item.email, SCHEMA_LIMITS.EMAIL_MAX),
+          fullName: sanitizeString(item.fullName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Pengguna',
+          studentId: sanitizeString(item.studentId, SCHEMA_LIMITS.ID_MAX),
+          studentName: sanitizeString(item.studentName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+          classId: sanitizeString(item.classId, SCHEMA_LIMITS.ID_MAX),
+          className: sanitizeString(item.className, SCHEMA_LIMITS.CLASS_NAME_MAX) || 'Kelompok',
+          inviteCode: sanitizeString(item.inviteCode, 40),
+          status: 'active',
+          createdByUid: creatorUid,
+          claimedByUid: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        createdCount += 1;
+      }
+      await batch.commit();
+    }
+    return createdCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, currentPath);
+  }
+}
+
+export async function revokeQrAccessPass(passId: string): Promise<void> {
+  const path = `qrPasses/${passId}`;
+  try {
+    await updateDoc(doc(db, 'qrPasses', passId), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function regenerateQrAccessPass(
+  creatorUid: string,
+  oldPass: QrAccessPass
+): Promise<QrAccessPass> {
+  const newId = makeSafeId(oldPass.targetRole === 'teacher' ? 'qr_tch' : 'qr_par');
+  const path = `qrPasses/${newId}`;
+  try {
+    const newPassCode = generateQrPassCode(oldPass.targetRole);
+    const batch = writeBatch(db);
+    if (oldPass.status !== 'revoked') {
+      batch.update(doc(db, 'qrPasses', oldPass.id), {
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const payload = {
+      id: newId,
+      passCode: newPassCode,
+      targetRole: oldPass.targetRole,
+      email: oldPass.email.toLowerCase(),
+      fullName: oldPass.fullName,
+      studentId: oldPass.studentId,
+      studentName: oldPass.studentName,
+      classId: oldPass.classId,
+      className: oldPass.className,
+      inviteCode: oldPass.inviteCode,
+      status: 'active' as const,
+      createdByUid: creatorUid,
+      claimedByUid: '',
+    };
+    batch.set(doc(db, 'qrPasses', newId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteQrAccessPass(passId: string): Promise<void> {
+  const path = `qrPasses/${passId}`;
+  try {
+    await deleteDoc(doc(db, 'qrPasses', passId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function claimQrAccessPassByCode(
+  uid: string,
+  email: string,
+  rawPassCode: string
+): Promise<{
+  status: 'claimed' | 'already_claimed' | 'not_found' | 'revoked';
+  pass?: QrAccessPass;
+}> {
+  const cleanCode = rawPassCode.trim().toUpperCase();
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanCode || !cleanEmail) {
+    return { status: 'not_found' };
+  }
+  const passes = await fetchQrPassesForEmail(cleanEmail);
+  const matched = passes.find((p) => p.passCode.toUpperCase() === cleanCode);
+  if (!matched) {
+    return { status: 'not_found' };
+  }
+  if (matched.status === 'revoked') {
+    return { status: 'revoked', pass: matched };
+  }
+  if (matched.status === 'claimed') {
+    return { status: 'already_claimed', pass: matched };
+  }
+
+  const path = `qrPasses/${matched.id}`;
+  try {
+    await updateDoc(doc(db, 'qrPasses', matched.id), {
+      status: 'claimed',
+      claimedByUid: uid,
+      updatedAt: serverTimestamp(),
+    });
+    return { status: 'claimed', pass: { ...matched, status: 'claimed', claimedByUid: uid } };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 

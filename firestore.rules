@@ -344,6 +344,36 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQrPass(data) {
+      return data.keys().hasAll([
+          'id', 'passCode', 'targetRole', 'email', 'fullName',
+          'studentId', 'studentName', 'classId', 'className',
+          'inviteCode', 'status', 'createdByUid', 'claimedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'passCode', 'targetRole', 'email', 'fullName',
+          'studentId', 'studentName', 'classId', 'className',
+          'inviteCode', 'status', 'createdByUid', 'claimedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.passCode is string && data.passCode.size() >= 8 && data.passCode.size() <= 40 && data.passCode.matches('^[A-Z0-9_\\-]+$')
+        && data.targetRole in ['teacher', 'parent']
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.studentId is string && data.studentId.size() <= 128
+        && data.studentName is string && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 80
+        && data.inviteCode is string && data.inviteCode.size() <= 40
+        && data.status in ['active', 'claimed', 'revoked']
+        && isValidId(data.createdByUid)
+        && data.claimedByUid is string && data.claimedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // Collection Rules
     // =========================================================
@@ -727,6 +757,61 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(noteId) && isTeacher() && (isAdmin() || existing().teacherUid == request.auth.uid || isAssignedGroupTeacher(existing().classId));
+    }
+
+    match /qrPasses/{passId} {
+      allow get: if isValidId(passId) && (
+        isAdmin() ||
+        (isTeacher() && (existing().createdByUid == request.auth.uid || isAssignedGroupTeacher(existing().classId))) ||
+        (isVerified() && existing().email == request.auth.token.email)
+      );
+      allow list: if isAdmin()
+        || (isTeacher() && (resource.data.createdByUid == request.auth.uid || isAssignedGroupTeacher(resource.data.classId)))
+        || (isVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isValidId(passId)
+        && isValidQrPass(incoming())
+        && incoming().id == passId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().claimedByUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && incoming().targetRole == 'parent'
+            && isAssignedGroupTeacher(incoming().classId)
+          )
+        );
+      allow update: if isValidId(passId)
+        && isValidQrPass(incoming())
+        && incoming().id == existing().id
+        && incoming().passCode == existing().passCode
+        && incoming().targetRole == existing().targetRole
+        && incoming().email == existing().email
+        && incoming().studentId == existing().studentId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentName', 'classId', 'className', 'inviteCode', 'status', 'updatedAt'])) ||
+          (
+            isTeacher()
+            && existing().targetRole == 'parent'
+            && isAssignedGroupTeacher(existing().classId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentName', 'classId', 'className', 'status', 'updatedAt'])
+          ) ||
+          (
+            isVerified()
+            && existing().status == 'active'
+            && existing().email == request.auth.token.email
+            && incoming().status == 'claimed'
+            && incoming().claimedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(passId) && isAdmin();
     }
   }
 }

@@ -6,6 +6,8 @@ export type ReportStatus = 'draft' | 'published';
 export type NotificationType = 'assessment_new' | 'report_published' | 'parent_reflection';
 export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
 export type LearningNoteCategory = 'agama' | 'jati_diri' | 'literasi_stem';
+export type QrPassRole = 'teacher' | 'parent';
+export type QrPassStatus = 'active' | 'claimed' | 'revoked';
 
 export const SCHOOL_IDENTITY = {
   name: 'BKB PAUD Pelangi Bangsa',
@@ -105,6 +107,9 @@ export const SCHEMA_LIMITS = {
   ACTIVITY_TITLE_MAX: 120,
   OBSERVATION_MAX: 1000,
   MONTH_KEY_PATTERN: /^\d{4}-\d{2}$/,
+  QR_PASS_CODE_MIN: 8,
+  QR_PASS_CODE_MAX: 40,
+  QR_PASS_CODE_PATTERN: /^[A-Z0-9_-]+$/,
 } as const;
 
 export function sanitizeString(val: string, maxLength: number): string {
@@ -482,4 +487,85 @@ export const LEARNING_CATEGORY_META: Record<
   },
 };
 
+export interface QrAccessPass {
+  id: string;
+  passCode: string;
+  targetRole: QrPassRole;
+  email: string;
+  fullName: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  className: string;
+  inviteCode: string;
+  status: QrPassStatus;
+  createdByUid: string;
+  claimedByUid: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
 
+export const QR_PASS_STATUS_META: Record<
+  QrPassStatus,
+  { label: string; color: string; description: string }
+> = {
+  active: {
+    label: 'Aktif · Siap Dipindai',
+    color: '#059669',
+    description: 'Kode QR siap digunakan untuk verifikasi masuk portal.',
+  },
+  claimed: {
+    label: 'Terverifikasi',
+    color: '#0284C7',
+    description: 'Kode QR sudah digunakan oleh pemilik email terdaftar.',
+  },
+  revoked: {
+    label: 'Dicabut',
+    color: '#DC2626',
+    description: 'Kode QR dinonaktifkan dan tidak dapat dipakai lagi.',
+  },
+};
+
+export function generateQrPassCode(role: QrPassRole): string {
+  const prefix = role === 'teacher' ? 'GR' : 'OT';
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let token = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    token += alphabet[bytes[i] % alphabet.length];
+  }
+  return `PB-${prefix}-${token.slice(0, 4)}-${token.slice(4, 8)}-${token.slice(8, 12)}`;
+}
+
+export function buildQrLoginUrl(passCode: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://paud-pelangi-bangsa.local';
+  return `${origin}/?qr=${encodeURIComponent(passCode)}`;
+}
+
+export function extractQrCodeFromText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      const parsed = new URL(trimmed);
+      const fromParam = parsed.searchParams.get('qr') || parsed.searchParams.get('code') || '';
+      if (fromParam) return fromParam.trim().toUpperCase().slice(0, SCHEMA_LIMITS.QR_PASS_CODE_MAX);
+    }
+  } catch {
+    // fallback to plain code parsing
+  }
+  const match = trimmed.toUpperCase().match(/PB-(?:GR|OT)-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+  if (match) return match[0];
+  const cleaned = trimmed.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  return cleaned.slice(0, SCHEMA_LIMITS.QR_PASS_CODE_MAX);
+}
